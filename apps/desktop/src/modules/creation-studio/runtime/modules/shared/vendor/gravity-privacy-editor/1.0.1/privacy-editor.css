@@ -1,0 +1,43 @@
+.gravity-privacy-canvas,
+.gravity-privacy-editor {
+  position: absolute;
+  z-index: 18;
+  inset: 0;
+  width: var(--gravity-privacy-canvas-width, 100%);
+  height: var(--gravity-privacy-canvas-height, 100%);
+}
+
+.gravity-privacy-canvas { pointer-events: none; }
+.gravity-privacy-editor { z-index: 19; overflow: hidden; touch-action: none; cursor: default; }
+.gravity-privacy-editor.is-draw { cursor: crosshair; }
+.gravity-privacy-editor.is-element { cursor: cell; }
+.gravity-privacy-region { position: absolute; border: 1px solid rgba(38,112,255,.85); background: rgba(38,112,255,.08); box-shadow: 0 0 0 1px rgba(255,255,255,.7) inset; cursor: move; }
+.gravity-privacy-region.is-selected { border-width: 2px; border-color: #1677ff; background: rgba(22,119,255,.12); box-shadow: 0 0 0 1px #fff, 0 4px 14px rgba(22,119,255,.28); }
+.gravity-privacy-region.is-smart { border-style: dashed; border-color: rgba(50,95,180,.9); background: rgba(50,95,180,.08); pointer-events: none; cursor: default; }
+.gravity-privacy-resize-handle { width: 13px; height: 13px; position: absolute; right: -7px; bottom: -7px; display: none; padding: 0; border: 2px solid #fff; border-radius: 50%; background: #1677ff; box-shadow: 0 1px 4px rgba(0,0,0,.25); cursor: nwse-resize; }
+.gravity-privacy-region.is-selected .gravity-privacy-resize-handle { display: block; }
+.gravity-privacy-region.is-smart .gravity-privacy-resize-handle { display: none; }
+.gravity-privacy-draft { position: absolute; border: 1.5px dashed #1677ff; background: rgba(22,119,255,.1); pointer-events: none; }
+
+.gravity-privacy-panel-inner { height: 100%; overflow: auto; padding: 16px 14px 18px; color: var(--gravity-privacy-panel-text, #24231f); background: var(--gravity-privacy-panel-background, #f8f7f3); }
+.gravity-privacy-panel-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding-bottom: 14px; }
+.gravity-privacy-panel-heading > span { display: flex; flex-direction: column; gap: 3px; }
+.gravity-privacy-panel-heading strong { font-size: 13px; font-weight: 760; }
+.gravity-privacy-panel-heading small { color: #98948b; font-size: 8px; }
+.gravity-privacy-panel-heading button { width: 27px; height: 27px; display: grid; place-items: center; border: 0; border-radius: 7px; color: #6f6b63; background: #e9e7e1; }
+.gravity-privacy-panel-section { display: flex; flex-direction: column; gap: 8px; padding: 13px 0; border-top: 1px solid #dfdcd4; }
+.gravity-privacy-panel-section > label { color: #77736b; font-size: 9px; font-weight: 700; }
+.gravity-privacy-tool-group { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; padding: 3px; border-radius: 9px; background: #e7e5df; }
+.gravity-privacy-tool-group button,
+.gravity-privacy-layer-actions > button { min-height: 31px; display: flex; align-items: center; justify-content: center; gap: 5px; padding: 0 8px; border: 0; border-radius: 7px; color: #625f58; background: transparent; font-size: 9px; font-weight: 680; }
+.gravity-privacy-tool-group button.is-active,
+.gravity-privacy-layer-actions > button.is-active { color: #fff; background: #171716; box-shadow: 0 2px 7px rgba(23,23,22,.18); }
+.gravity-privacy-intensity { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 6px; color: #77736b; font-size: 9px; font-weight: 650; }
+.gravity-privacy-intensity input { grid-column: 1 / -1; width: 100%; accent-color: #171716; }
+.gravity-privacy-smart-group { display: flex; flex-direction: column; gap: 6px; }
+.gravity-privacy-smart-group button { min-height: 32px; display: flex; align-items: center; gap: 7px; padding: 0 9px; border: 0; border-radius: 7px; color: #625f58; background: #e9e7e1; font-size: 9px; font-weight: 680; }
+.gravity-privacy-smart-group button.is-active { color: #fff; background: #171716; }
+.gravity-privacy-check { width: 13px; height: 13px; display: grid; place-items: center; border: 1px solid #aaa69d; border-radius: 3px; color: #171716; background: #fff; }
+.gravity-privacy-layer-actions > button { width: 100%; background: #e9e7e1; }
+.gravity-privacy-layer-actions > button.danger { color: #b83b34; background: #f4e5e3; }
+.gravity-privacy-panel-inner button:disabled { opacity: .38; cursor: default; }

@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "小红书头像采集助手",
+  "description": "采集当前小红书页面可见作者头像；只保存主页能明确识别男女的账号，并自动写入 MORROW 创作人物库。",
+  "version": "0.4.0",
+  "permissions": ["activeTab", "scripting", "tabs", "storage", "alarms"],
+  "host_permissions": [
+    "https://www.xiaohongshu.com/*",
+    "https://xiaohongshu.com/*",
+    "http://127.0.0.1:4178/*",
+    "http://localhost:4178/*",
+    "http://127.0.0.1:4177/*",
+    "http://localhost:4177/*"
+  ],
+  "action": {
+    "default_title": "采集小红书头像",
+    "default_popup": "popup.html"
+  },
+  "background": {
+    "service_worker": "background.js"
+  }
+}

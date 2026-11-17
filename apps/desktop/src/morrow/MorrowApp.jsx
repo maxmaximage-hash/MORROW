@@ -1,0 +1,878 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Archive, ArrowClockwise, Books, FolderOpen, House, Key, PaperPlaneTilt, PencilSimple, Plus, Stamp, User, UsersThree, X } from "@phosphor-icons/react";
+import packageMetadata from "../../package.json";
+import { LicenseAdminDialog, LicenseGate, LicenseStatusDialog, LicenseStatusButton, LicenseCloseConfirmation } from "../modules/private-domain/license/index.jsx";
+import { useLicenseSession } from "../modules/private-domain/license/use-license-session.js";
+import { cropProfileImage, ProfileCropModal, readProfileImage } from "../modules/shared/account-profile/index.jsx";
+import { WatermarkSettingsDialog } from "../modules/private-domain/watermark/index.jsx";
+import { DEFAULT_WATERMARK_STATE, normalizeWatermarkState } from "../modules/private-domain/watermark/state.js";
+import { PlannerDemo } from "../planner/PlannerDemo.jsx";
+import { CreationStudio } from "../modules/creation-studio/index.jsx";
+import { createSimulatorPeopleLibraryAdapter } from "../modules/creation-studio/runtime/apps/simulator/people-library-adapter.js";
+import { PeopleLibraryDialog, usePeopleLibrary } from "../modules/creation-studio/runtime/modules/shared/people-library/index.jsx";
+import { normalizeMediaAnnotationMap, pruneMediaAnnotationMap } from "../modules/shared/media-annotation/index.mjs";
+import "../modules/creation-studio/runtime/modules/shared/vendor/gravity-people-library/1.0.0/people-library.css";
+
+const DEFAULT_PROFILE = {
+  nickname: "MAX",
+  avatar: "",
+  avatarOriginal: "",
+  cover: "",
+  coverOriginal: "",
+  signature: "在这里写下个性签名",
+};
+
+function MorrowBrand() {
+  const displayVersion = packageMetadata.version.replace(/\.0$/, "");
+  return (
+    <div className="brand morrow-brand" aria-label={`MORROW ${displayVersion}`}>
+      <div className="morrow-brand-title"><strong>MORROW</strong><span>{displayVersion}</span></div>
+    </div>
+  );
+}
+
+function MorrowGlobalNavigation({ area, page, creationWorkspace, onNavigate }) {
+  const active = area === "home"
+    ? "home"
+    : area === "create"
+      ? `${creationWorkspace}-simulator`
+      : page;
+  return (
+    <nav className="morrow-page-switcher morrow-global-navigation" aria-label="MORROW 工作区">
+      <button type="button" className={active === "home" ? "active" : ""} onClick={() => onNavigate("home")}><House size={14} />首页</button>
+      <button type="button" className={active === "workbench" ? "active" : ""} onClick={() => onNavigate("workbench")}><PaperPlaneTilt size={14} />发布工作台</button>
+      <button type="button" className={active === "library" ? "active" : ""} onClick={() => onNavigate("library")}><Books size={14} />朋友圈内容库</button>
+      <button type="button" className={active === "moments-simulator" ? "active" : ""} onClick={() => onNavigate("moments-simulator")}><PencilSimple size={14} />朋友圈模拟器</button>
+      <button type="button" className={active === "chat-simulator" ? "active" : ""} onClick={() => onNavigate("chat-simulator")}><PencilSimple size={14} />聊天模拟器</button>
+    </nav>
+  );
+}
+
+function MorrowGlobalTools({ onOpenLibrary, onOpenPeople }) {
+  return (
+    <div className="header-actions morrow-global-tools" aria-label="MORROW 全局工具">
+      <button type="button" onClick={onOpenLibrary}><Books size={17} />资源库</button>
+      <button type="button" onClick={onOpenPeople}><UsersThree size={17} />人物库</button>
+    </div>
+  );
+}
+
+function MorrowLaunchScreen({ onPublish, onOpenMoments, onOpenChat }) {
+  return (
+    <main className="morrow-launch-screen">
+      <div className="morrow-launch-brand"><MorrowBrand /></div>
+      <section className="morrow-launch-actions" aria-label="选择工作流">
+        <button type="button" className="publish" onClick={onPublish}>
+          <span><PaperPlaneTilt size={26} weight="fill" /></span>
+          <strong>发布</strong>
+          <small>进入内容库、排期时间轴与发布工作台</small>
+        </button>
+        <button type="button" className="create" onClick={onOpenMoments}>
+          <span><PencilSimple size={26} weight="bold" /></span>
+          <strong>朋友圈模拟器</strong>
+          <small>独立编辑朋友圈、发布页与个人主页预览</small>
+        </button>
+        <button type="button" className="create" onClick={onOpenChat}>
+          <span><PencilSimple size={26} weight="bold" /></span>
+          <strong>聊天模拟器</strong>
+          <small>独立编辑聊天、隐私打码、预览与导出</small>
+        </button>
+      </section>
+    </main>
+  );
+}
+
+async function morrowRequest(path, options = {}) {
+  const response = await fetch(`/api/morrow/${path}`, {
+    ...options,
+    headers: options.body ? { "Content-Type": "application/json", ...(options.headers || {}) } : options.headers,
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || "MORROW 本地服务失败");
+  return result;
+}
+
+async function requestLicenseStatus() {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 5_000);
+  try { return await morrowRequest("license-status", { signal: controller.signal }); }
+  finally { window.clearTimeout(timer); }
+}
+
+async function creationRequest(path, options = {}) {
+  const response = await fetch(`/api/morrow/creation/${path}`, {
+    ...options,
+    headers: options.body ? { "Content-Type": "application/json", ...(options.headers || {}) } : options.headers,
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || "MORROW 人物库服务失败");
+  return result;
+}
+
+function sameStringList(left = [], right = []) {
+  return left.length === right.length && left.every((value, index) => value === right[index]);
+}
+
+function sameMediaList(left = [], right = []) {
+  return left.length === right.length && left.every((value, index) => {
+    const actual = typeof value === "string" ? value : value?.src;
+    const expected = typeof right[index] === "string" ? right[index] : right[index]?.src;
+    if (typeof expected === "string" && expected.startsWith("data:")) return typeof actual === "string" && actual.startsWith("/api/morrow/media/");
+    return JSON.stringify(value) === JSON.stringify(right[index]);
+  });
+}
+
+function assertPlannerCommitEcho(expectedPlanner, result) {
+  const persisted = result?.state?.planner;
+  if (!persisted) throw new Error("Library 保存响应缺少已提交的数据");
+  const persistedPosts = new Map((persisted.posts || []).map((post) => [post.id, post]));
+  const persistedAssets = new Map((persisted.assets || []).map((asset) => [asset.id, asset]));
+  for (const expected of expectedPlanner?.posts || []) {
+    const actual = persistedPosts.get(expected.id);
+    const expectedSnapshot = expected.scheduleSnapshot;
+    const actualSnapshot = actual?.scheduleSnapshot;
+    const publishedSnapshotMatches = expectedSnapshot?.status !== "published" || Boolean(actualSnapshot
+      && actualSnapshot.contentType === expectedSnapshot.contentType
+      && actualSnapshot.text === expectedSnapshot.text
+      && sameStringList(actualSnapshot.tags || [], expectedSnapshot.tags || [])
+      && sameMediaList(actualSnapshot.images || [], expectedSnapshot.images || []));
+    const inlineDraftMatches = expected.assetId || (!actual?.assetId
+      && actual?.contentType === expected.contentType
+      && actual?.text === expected.text
+      && sameStringList(actual?.tags || [], expected.tags || [])
+      && sameMediaList(actual?.images || [], expected.images || []));
+    if (!actual
+      || actual.assetId !== expected.assetId
+      || actual.date !== expected.date
+      || actual.slot !== expected.slot
+      || !inlineDraftMatches
+      || !publishedSnapshotMatches) {
+      throw new Error(`Library 同步响应与内容 ${expected.id} 不一致`);
+    }
+  }
+  for (const expected of expectedPlanner?.assets || []) {
+    const actual = persistedAssets.get(expected.id);
+    if (!actual
+      || actual.contentType !== expected.contentType
+      || actual.text !== expected.text
+      || !sameStringList(actual.tags || [], expected.tags || [])
+      || !sameMediaList(actual.images || [], expected.images || [])) {
+      throw new Error(`Library 同步响应与内容 ${expected.id} 不一致`);
+    }
+  }
+}
+
+function LibraryManager({ directory, libraries, busy, message, newName, onNewNameChange, onCreate, onOpen, onReveal, onPickOpen, onBackup, onRefresh, onClose }) {
+  const [createOpen, setCreateOpen] = useState(false);
+
+  async function confirmCreate() {
+    const result = await onCreate();
+    if (result) setCreateOpen(false);
+  }
+
+  return (
+    <div className="library-manager-backdrop" onClick={() => !busy && onClose()}>
+      <section className="library-manager-dialog" role="dialog" aria-modal="true" aria-label="MORROW Library 管理" onClick={(event) => event.stopPropagation()}>
+        <header>
+          <div><span>MORROW LIBRARY</span><strong>资源库管理</strong><small title={directory}>{directory}</small></div>
+          <div className="library-manager-head-actions">
+            <button className="create" type="button" onClick={() => setCreateOpen(true)} disabled={busy}><Plus size={15} />新建 Library</button>
+            <button type="button" onClick={onClose} disabled={busy} aria-label="关闭资源库管理"><X size={17} /></button>
+          </div>
+        </header>
+        <div className="library-manager-body">
+          <section className="library-manager-section">
+            <div className="library-manager-section-head"><div><strong>我的 Library</strong><span>每个 `.library` 都是可以整体复制和交接的独立资源库；旧 `.morrow` 可继续打开。</span></div><button type="button" onClick={onRefresh} disabled={busy}><ArrowClockwise size={14} />刷新</button></div>
+            <div className="library-manager-list">
+              {libraries.map((library) => <article className={library.active ? "active" : ""} key={library.directory}>
+                <div><Books size={18} /><span><strong>{library.name}{library.external ? " · 外部 Library" : ""}</strong><small>{library.directory}</small></span></div>
+                <span className="library-manager-row-actions">
+                  <button type="button" disabled={busy} onClick={() => onReveal(library.directory)} title="在访达中显示这个 Library"><FolderOpen size={14} />访达</button>
+                  <button type="button" disabled={busy || library.active} onClick={() => onOpen(library.directory)}>{library.active ? "当前打开" : "打开"}</button>
+                </span>
+              </article>)}
+              {!libraries.length && <div className="library-manager-empty">还没有找到 `.library` Library。</div>}
+            </div>
+            <button className="library-manager-open-existing" type="button" onClick={onPickOpen} disabled={busy}><FolderOpen size={15} />打开已有 Library</button>
+            <button className="library-manager-backup" type="button" onClick={onBackup} disabled={busy}><Archive size={15} />完整备份当前 Library</button>
+          </section>
+        </div>
+        <footer><span className={message?.type || ""}>{busy ? "正在处理…" : message?.text || "完整备份会复制数据、原图与发布历史，并保存在独立目录。"}</span></footer>
+        {createOpen && <div className="library-create-dialog-backdrop" onClick={() => !busy && setCreateOpen(false)}>
+          <section className="library-create-dialog" role="dialog" aria-modal="true" aria-label="新建 MORROW Library" onClick={(event) => event.stopPropagation()}>
+            <header><div><span>NEW LIBRARY</span><strong>新建 Library</strong></div><button type="button" aria-label="关闭新建 Library" onClick={() => setCreateOpen(false)} disabled={busy}><X size={16} /></button></header>
+            <label>Library 名称<input autoFocus value={newName} onChange={(event) => onNewNameChange(event.target.value)} placeholder="例如：MAX 朋友圈内容库" onKeyDown={(event) => { if (event.key === "Enter" && newName.trim() && !busy) void confirmCreate(); }} /></label>
+            <p>系统会自动创建使用 `.library` 后缀的完整独立资源库。</p>
+            <footer><button type="button" onClick={() => setCreateOpen(false)} disabled={busy}>取消</button><button className="primary" type="button" onClick={confirmCreate} disabled={busy || !newName.trim()}>{busy ? "正在创建…" : "创建并打开"}</button></footer>
+          </section>
+        </div>}
+      </section>
+    </div>
+  );
+}
+
+export function MorrowApp() {
+  const [profile, setProfile] = useState(DEFAULT_PROFILE);
+  const [theme, setTheme] = useState("light");
+  const [page, setPage] = useState("workbench");
+  const [area, setArea] = useState("home");
+  const [creationWorkspace, setCreationWorkspace] = useState("moments");
+  const [creationAssetRequest, setCreationAssetRequest] = useState(null);
+  const [canonicalCreationAssetId, setCanonicalCreationAssetId] = useState("");
+  const [plannerData, setPlannerData] = useState(null);
+  const [libraryReady, setLibraryReady] = useState(false);
+  const [libraryDirectory, setLibraryDirectory] = useState("");
+  const [librarySessionId, setLibrarySessionId] = useState("");
+  const [saveStatus, setSaveStatus] = useState("loading");
+  const [saveError, setSaveError] = useState("");
+  const [librarySessionKey, setLibrarySessionKey] = useState(0);
+  const [libraryManagerOpen, setLibraryManagerOpen] = useState(false);
+  const [libraries, setLibraries] = useState([]);
+  const [libraryBusy, setLibraryBusy] = useState(false);
+  const [libraryMessage, setLibraryMessage] = useState(null);
+  const [newLibraryName, setNewLibraryName] = useState("");
+  const [watermark, setWatermark] = useState(DEFAULT_WATERMARK_STATE);
+  const [watermarkOpen, setWatermarkOpen] = useState(false);
+  const { licenseStatus, licenseChecking, everAuthorized, acceptLicense } = useLicenseSession(requestLicenseStatus);
+  const [licenseAdminOpen, setLicenseAdminOpen] = useState(false);
+  const [licenseDetailsOpen, setLicenseDetailsOpen] = useState(false);
+  const [licenseCloseOpen, setLicenseCloseOpen] = useState(false);
+  const licenseCloseResolverRef = useRef(null);
+  const licenseStatusRef = useRef(licenseStatus);
+  licenseStatusRef.current = licenseStatus;
+  const [cropper, setCropper] = useState(null);
+  const [cropBusy, setCropBusy] = useState(false);
+  const [peopleLibraryOpen, setPeopleLibraryOpen] = useState(false);
+  const peopleLibraryAdapter = useMemo(() => createSimulatorPeopleLibraryAdapter({ request: creationRequest }), []);
+  const {
+    people: globalPeople,
+    busy: peopleLibraryBusy,
+    sharedAvatarSource,
+    refresh: refreshPeopleLibrary,
+  } = usePeopleLibrary({ adapter: peopleLibraryAdapter, initialPeople: [], loadOnMount: false });
+  const hydratedRef = useRef(false);
+  const saveTimerRef = useRef(0);
+  const saveRetryTimerRef = useRef(0);
+  const saveRetryAttemptRef = useRef(0);
+  const savePromiseRef = useRef(Promise.resolve());
+  const saveDirtyRef = useRef(false);
+  const saveConflictRef = useRef(false);
+  const saveRevisionRef = useRef(0);
+  const libraryVersionRef = useRef(0);
+  const latestStateRef = useRef(null);
+  const librarySessionRef = useRef("");
+  const suppressHydrationMetadataSaveRef = useRef(false);
+  const suppressHydrationPlannerSaveRef = useRef(false);
+
+  function navigateWorkspace(destination) {
+    const openingSimulator = destination === "moments-simulator" || destination === "chat-simulator";
+    const leavingPublishView = area === "publish" && destination !== page;
+    const leavingCreationView = area === "create" && !openingSimulator;
+    if (destination === "home") {
+      setArea("home");
+    } else if (openingSimulator) {
+      setCreationWorkspace(destination === "chat-simulator" ? "chat" : "moments");
+      setArea("create");
+    } else {
+      setPage(destination);
+      setArea("publish");
+    }
+    // Navigation must acknowledge the click in the current render turn. The
+    // save queue still drains before the app can close, but it must not hold
+    // the active state or the next workspace hostage to filesystem latency.
+    if (leavingPublishView || leavingCreationView) void flushPendingSave();
+  }
+
+  function openGlobalPeopleLibrary() {
+    setPeopleLibraryOpen(true);
+    void refreshPeopleLibrary(false);
+  }
+
+  function hydrateLibrary(result) {
+    const saved = result.state || {};
+    hydratedRef.current = false;
+    suppressHydrationMetadataSaveRef.current = true;
+    suppressHydrationPlannerSaveRef.current = true;
+    setProfile({ ...DEFAULT_PROFILE, ...(saved.profile || {}) });
+    setTheme(saved.theme || "light");
+    setWatermark(normalizeWatermarkState(saved.watermark));
+    setPlannerData(saved.planner || null);
+    setCanonicalCreationAssetId("");
+    setLibraryDirectory(result.directory || "");
+    setLibrarySessionId(result.sessionId || "");
+    librarySessionRef.current = result.sessionId || "";
+    latestStateRef.current = { profile: { ...DEFAULT_PROFILE, ...(saved.profile || {}) }, theme: saved.theme || "light", watermark: normalizeWatermarkState(saved.watermark), planner: saved.planner || null };
+    saveDirtyRef.current = false;
+    saveRevisionRef.current = 0;
+    libraryVersionRef.current = Number(result.revision || 0);
+    window.clearTimeout(saveTimerRef.current);
+    window.clearTimeout(saveRetryTimerRef.current);
+    saveTimerRef.current = 0;
+    saveRetryTimerRef.current = 0;
+    saveRetryAttemptRef.current = 0;
+    saveConflictRef.current = false;
+    setLibraryReady(true);
+    setSaveStatus("saved");
+    setSaveError("");
+    setLibrarySessionKey((current) => current + 1);
+    queueMicrotask(() => { hydratedRef.current = true; });
+  }
+
+  async function saveCurrentLibrary({ keepalive = false } = {}) {
+    if (!licenseStatusRef.current?.valid) throw new Error("授权已失效，当前草稿仍保留，请续期后同步。");
+    const sessionId = librarySessionRef.current;
+    const state = latestStateRef.current;
+    const revision = saveRevisionRef.current;
+    if (!sessionId || !state?.planner) return null;
+    const request = async () => {
+      if (!licenseStatusRef.current?.valid) throw new Error("授权已失效，当前草稿仍保留，请续期后同步。");
+      const expectedRevision = libraryVersionRef.current;
+      const response = await fetch("/api/morrow/library-save", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionId, state, expectedRevision }),
+        keepalive,
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || "同步失败");
+      if (result.sessionId !== sessionId) throw new Error("Library 同步会话不一致");
+      const committedRevision = Number(result.revision || 0);
+      if (!Number.isFinite(committedRevision) || committedRevision <= expectedRevision) throw new Error("Library 保存响应没有推进 revision");
+      assertPlannerCommitEcho(state.planner, result);
+      libraryVersionRef.current = committedRevision;
+      setLibraryDirectory(result.directory || "");
+      setSaveError("");
+      saveRetryAttemptRef.current = 0;
+      saveConflictRef.current = false;
+      window.clearTimeout(saveRetryTimerRef.current);
+      saveRetryTimerRef.current = 0;
+      if (saveRevisionRef.current === revision) {
+        setSaveStatus("saved");
+        saveDirtyRef.current = false;
+      }
+      return result;
+    };
+    setSaveStatus("saving");
+    const queued = savePromiseRef.current.then(request);
+    savePromiseRef.current = queued.catch(() => {});
+    try {
+      return await queued;
+    } catch (error) {
+      const message = error?.message || "当前 Library 尚未安全同步";
+      const conflict = /另一台电脑更新|revision|版本冲突/i.test(message);
+      saveDirtyRef.current = true;
+      saveConflictRef.current = conflict;
+      setSaveStatus(conflict ? "conflict" : "error");
+      setSaveError(message);
+      if (!conflict) scheduleSyncRetry();
+      throw error;
+    }
+  }
+
+  function scheduleSyncRetry() {
+    if (!licenseStatusRef.current?.valid || !saveDirtyRef.current || saveConflictRef.current || saveRetryTimerRef.current) return;
+    const delay = Math.min(5000, 500 * (2 ** Math.min(4, saveRetryAttemptRef.current)));
+    saveRetryAttemptRef.current += 1;
+    saveRetryTimerRef.current = window.setTimeout(() => {
+      saveRetryTimerRef.current = 0;
+      if (!saveDirtyRef.current || saveConflictRef.current) return;
+      void saveCurrentLibrary().catch(() => {});
+    }, delay);
+  }
+
+  async function flushPendingSave() {
+    window.clearTimeout(saveTimerRef.current);
+    window.clearTimeout(saveRetryTimerRef.current);
+    saveRetryTimerRef.current = 0;
+    if (saveConflictRef.current) {
+      setLibraryMessage({ type: "error", text: "Library 存在 revision 冲突，请重新打开后继续编辑。" });
+      return false;
+    }
+    if (!saveDirtyRef.current) {
+      await savePromiseRef.current;
+      return true;
+    }
+    try {
+      await saveCurrentLibrary();
+      return true;
+    } catch (error) {
+      setLibraryMessage({ type: "error", text: `当前 Library 尚未安全同步：${error.message}` });
+      return false;
+    }
+  }
+
+  useEffect(() => window.morrowDesktop?.onBeforeClose?.(async () => {
+    if (!licenseStatusRef.current?.valid) {
+      // CreationStudio stays mounted when users leave its workspace. Its
+      // independent in-memory draft cannot be inferred from the root save flag.
+      const mayHaveDraft = everAuthorized;
+      const canClose = !mayHaveDraft || await new Promise((resolve) => {
+        if (licenseCloseResolverRef.current) { resolve(false); return; }
+        licenseCloseResolverRef.current = resolve;
+        setLicenseCloseOpen(true);
+      });
+      window.morrowDesktop?.finishCloseSave?.(canClose, canClose ? "" : "请续期后同步当前草稿，或明确确认放弃未同步内容后退出。");
+      return;
+    }
+    const creationFlush = { promises: [] };
+    window.dispatchEvent(new CustomEvent("morrow:flush-creation", { detail: creationFlush }));
+    const creationSaved = await Promise.all(creationFlush.promises.map((promise) => Promise.resolve(promise))).then((results) => results.every((result) => result === true), () => false);
+    if (!creationSaved) {
+      setSaveStatus("error");
+      setSaveError("创作项目尚未安全同步，请续期或恢复服务后重试退出。");
+      window.morrowDesktop?.finishCloseSave?.(false, "创作项目尚未安全同步");
+      return;
+    }
+    const saved = await flushPendingSave();
+    window.morrowDesktop?.finishCloseSave?.(saved, saved ? "" : "当前 Library 尚未安全同步");
+  }), [libraryReady, librarySessionId, area, everAuthorized]);
+
+  useEffect(() => {
+    if (!licenseStatus?.valid) {
+      window.clearTimeout(saveTimerRef.current);
+      window.clearTimeout(saveRetryTimerRef.current);
+      saveRetryTimerRef.current = 0;
+    } else if (hydratedRef.current && saveDirtyRef.current) scheduleSyncRetry();
+  }, [licenseStatus?.valid]);
+
+  useEffect(() => {
+    if (!licenseStatus?.valid || hydratedRef.current) return undefined;
+    let active = true;
+    morrowRequest("library")
+      .then((result) => {
+        if (!active) return;
+        hydrateLibrary(result);
+      })
+      .catch((error) => {
+        if (!active) return;
+        setPlannerData(null);
+        setLibraryReady(true);
+        setSaveStatus("error");
+        setLibraryMessage({ type: "error", text: error.message || "请先打开顶层 Library" });
+        setLibraryManagerOpen(true);
+        void refreshLibraryManager().catch(() => {});
+        queueMicrotask(() => { hydratedRef.current = true; });
+    });
+    return () => { active = false; };
+  }, [licenseStatus?.valid]);
+
+  useEffect(() => {
+    latestStateRef.current = {
+      ...(latestStateRef.current || {}),
+      profile,
+      theme,
+      watermark,
+    };
+    if (suppressHydrationMetadataSaveRef.current) {
+      suppressHydrationMetadataSaveRef.current = false;
+      return undefined;
+    }
+    if (!libraryReady || !hydratedRef.current || !latestStateRef.current?.planner || !librarySessionId) return undefined;
+    saveRevisionRef.current += 1;
+    saveDirtyRef.current = true;
+    if (!saveConflictRef.current) setSaveStatus("saving");
+    window.clearTimeout(saveTimerRef.current);
+    window.clearTimeout(saveRetryTimerRef.current);
+    saveRetryTimerRef.current = 0;
+    if (saveConflictRef.current) return undefined;
+    saveTimerRef.current = window.setTimeout(() => {
+      void saveCurrentLibrary().catch(() => {});
+    }, 700);
+    return () => window.clearTimeout(saveTimerRef.current);
+  }, [profile, theme, watermark, libraryReady, librarySessionId]);
+
+  useEffect(() => {
+    function flushOnPageExit() {
+      if (!licenseStatusRef.current?.valid) return;
+      if (!saveDirtyRef.current || !latestStateRef.current?.planner || !librarySessionRef.current) return;
+      void fetch("/api/morrow/library-save", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionId: librarySessionRef.current, state: latestStateRef.current, expectedRevision: libraryVersionRef.current }),
+        keepalive: true,
+      });
+    }
+    window.addEventListener("pagehide", flushOnPageExit);
+    window.addEventListener("beforeunload", flushOnPageExit);
+    return () => {
+      window.removeEventListener("pagehide", flushOnPageExit);
+      window.removeEventListener("beforeunload", flushOnPageExit);
+    };
+  }, []);
+
+  const updatePlannerData = useCallback((value, { immediate = false, force = false } = {}) => {
+    // Keep the latest planner snapshot synchronously available to the save
+    // queue and page-exit handler. React state effects are intentionally
+    // asynchronous, so relying on the debounce effect here could lose a just
+    // edited asset when the window is closed immediately after saving.
+    latestStateRef.current = {
+      ...(latestStateRef.current || {}),
+      planner: value,
+    };
+    setPlannerData(value);
+    if (suppressHydrationPlannerSaveRef.current) {
+      suppressHydrationPlannerSaveRef.current = false;
+      if (!force) return;
+    }
+    if (!libraryReady || !hydratedRef.current || !librarySessionRef.current) return;
+    saveRevisionRef.current += 1;
+    saveDirtyRef.current = true;
+    if (!saveConflictRef.current) setSaveStatus("saving");
+    window.clearTimeout(saveTimerRef.current);
+    window.clearTimeout(saveRetryTimerRef.current);
+    saveRetryTimerRef.current = 0;
+    if (saveConflictRef.current) return;
+    if (immediate) void saveCurrentLibrary().catch(() => {});
+    else saveTimerRef.current = window.setTimeout(() => {
+      void saveCurrentLibrary().catch(() => {});
+    }, 400);
+  }, [libraryReady]);
+
+  const commitPlannerData = useCallback(async (value) => {
+    latestStateRef.current = {
+      ...(latestStateRef.current || {}),
+      planner: value,
+    };
+    setPlannerData(value);
+    if (!libraryReady || !hydratedRef.current || !librarySessionRef.current) throw new Error("Library 尚未完成加载");
+    window.clearTimeout(saveTimerRef.current);
+    saveRevisionRef.current += 1;
+    saveDirtyRef.current = true;
+    const result = await saveCurrentLibrary();
+    try {
+      assertPlannerCommitEcho(value, result);
+      return result;
+    } catch (error) {
+      saveDirtyRef.current = true;
+      setSaveStatus("error");
+      setSaveError(error?.message || "Library 同步响应校验失败");
+      throw error;
+    }
+  }, [libraryReady]);
+
+  const openCreatedAsset = useCallback(async (request) => {
+    if (!request?.requestId || (!request.images?.length && !String(request.text || "").trim())) return;
+    const imported = await morrowRequest("creation-asset-import", {
+      method: "POST",
+      body: JSON.stringify({ images: request.images || [] }),
+    });
+    setCreationAssetRequest({ ...request, images: imported.images || [] });
+    setPage("library");
+    setArea("publish");
+  }, []);
+
+  const consumeCreatedAsset = useCallback((requestId) => {
+    setCreationAssetRequest((current) => current?.requestId === requestId ? null : current);
+  }, []);
+
+  async function refreshLibraryManager() {
+    const libraryResult = await morrowRequest("libraries");
+    setLibraries(libraryResult.libraries || []);
+    if (libraryResult.active) setLibraryDirectory(libraryResult.active);
+  }
+
+  async function openLibraryManager() {
+    setLibraryManagerOpen(true);
+    setLibraryBusy(true);
+    setLibraryMessage(null);
+    try {
+      await refreshLibraryManager();
+    } catch (error) {
+      setLibraryMessage({ type: "error", text: error.message });
+    } finally {
+      setLibraryBusy(false);
+    }
+  }
+
+  async function runLibraryAction(action, successText) {
+    if (libraryBusy) return null;
+    setLibraryBusy(true);
+    setLibraryMessage(null);
+    try {
+      const result = await action();
+      setLibraryMessage({ type: "success", text: successText });
+      await refreshLibraryManager();
+      return result;
+    } catch (error) {
+      setLibraryMessage({ type: "error", text: error.message });
+      return null;
+    } finally {
+      setLibraryBusy(false);
+    }
+  }
+
+  async function createLibrary() {
+    if (!await flushPendingSave()) return null;
+    const result = await runLibraryAction(
+      () => morrowRequest("library-create", { method: "POST", body: JSON.stringify({ name: newLibraryName }) }),
+      "新的 Library 已创建并打开。",
+    );
+    if (result) {
+      setNewLibraryName("");
+      hydrateLibrary(result);
+    }
+    return result;
+  }
+
+  async function openLibrary(directory) {
+    if (!await flushPendingSave()) return;
+    const result = await runLibraryAction(
+      () => morrowRequest("library-open", { method: "POST", body: JSON.stringify({ directory }) }),
+      "Library 已切换。",
+    );
+    if (result) hydrateLibrary(result);
+  }
+
+  async function pickAndOpenLibrary() {
+    if (!await flushPendingSave()) return;
+    const result = await runLibraryAction(
+      () => morrowRequest("library-pick-open", { method: "POST" }),
+      "Library 已打开。",
+    );
+    if (result?.cancelled) {
+      setLibraryMessage(null);
+      return;
+    }
+    if (result) hydrateLibrary(result);
+  }
+
+  async function revealLibrary(directory) {
+    if (libraryBusy) return;
+    setLibraryBusy(true);
+    setLibraryMessage(null);
+    try {
+      await morrowRequest("library-reveal", { method: "POST", body: JSON.stringify({ directory }) });
+      setLibraryMessage({ type: "success", text: "已在访达中定位这个 Library。" });
+    } catch (error) {
+      setLibraryMessage({ type: "error", text: error.message });
+    } finally {
+      setLibraryBusy(false);
+    }
+  }
+
+  async function backupLibrary() {
+    if (!await flushPendingSave()) return;
+    const result = await runLibraryAction(() => morrowRequest("library-backup", { method: "POST" }), "完整 Library 已备份到独立备份目录。");
+    if (result?.directory) setLibraryMessage({ type: "success", text: `完整备份已创建：${result.directory}` });
+  }
+
+  function updateProfile(key, value) {
+    setProfile((current) => ({ ...current, [key]: value }));
+  }
+
+  async function uploadProfileImage(key, files) {
+    const src = await readProfileImage(files);
+    if (src) setCropper({ key, src, x: 50, y: 50, zoom: 1 });
+  }
+
+  function recropProfileImage(key) {
+    const src = profile[`${key}Original`] || profile[key];
+    if (src) setCropper({ key, src, x: 50, y: 50, zoom: 1 });
+  }
+
+  async function confirmCrop() {
+    if (!cropper) return;
+    setCropBusy(true);
+    try {
+      const cropped = await cropProfileImage(cropper);
+      setProfile((current) => ({ ...current, [cropper.key]: cropped, [`${cropper.key}Original`]: cropper.src }));
+      setCropper(null);
+    } finally {
+      setCropBusy(false);
+    }
+  }
+
+  const canonicalCreationAsset = useMemo(() => {
+    const posts = Array.isArray(plannerData?.posts) ? plannerData.posts : [];
+    const assets = Array.isArray(plannerData?.assets) ? plannerData.assets : [];
+    const preferredAssetId = page === "library" ? canonicalCreationAssetId : "";
+    const selectedPost = (preferredAssetId ? posts.find((post) => post.assetId === preferredAssetId) : null)
+      || posts.find((post) => post.id === plannerData?.selectedId);
+    if (!selectedPost?.assetId) return null;
+    const asset = assets.find((item) => item.id === selectedPost.assetId && !item.deletedAt);
+    if (!asset) return null;
+    const tagOptionsByType = { ad: [], work: [], case: [], share: [] };
+    (plannerData?.tags || []).forEach((tag) => {
+      const name = typeof tag === "string" ? tag.trim() : String(tag?.name || tag?.label || "").trim();
+      const rawType = typeof tag === "object" ? tag?.type || tag?.contentType : "share";
+      const type = rawType === "state" ? "share" : rawType;
+      if (name && tagOptionsByType[type] && !tagOptionsByType[type].includes(name)) tagOptionsByType[type].push(name);
+    });
+    const locked = Boolean(asset.lockedAt || posts.some((post) => post.assetId === asset.id && post.scheduleSnapshot?.status === "published"));
+    return {
+      assetId: asset.id,
+      postId: selectedPost.id,
+      sourcePostId: asset.sourcePostId || selectedPost.id,
+      contentType: asset.contentType === "state" ? "share" : asset.contentType || "share",
+      text: asset.text || "",
+      images: Array.isArray(asset.images) ? asset.images : [],
+      mediaAnnotations: normalizeMediaAnnotationMap(asset.mediaAnnotations, asset.images || [], asset.id),
+      location: asset.location || "",
+      visibility: asset.visibility || "公开",
+      tags: Array.isArray(asset.tags) ? asset.tags : [],
+      date: selectedPost.date,
+      slot: selectedPost.slot,
+      locked,
+      profile,
+      theme,
+      tagOptionsByType,
+      syncStatus: saveStatus,
+      syncError: saveError,
+      revision: libraryVersionRef.current,
+      onFlush: flushPendingSave,
+    };
+  }, [plannerData, profile, theme, saveStatus, saveError, page, canonicalCreationAssetId]);
+
+  const updateCanonicalCreationAsset = useCallback(async (patch, { commit = false, immediate = true } = {}) => {
+    if (saveConflictRef.current) throw new Error("Library 存在 revision conflict，已停止继续编辑和自动覆盖");
+    const assetId = canonicalCreationAsset?.assetId;
+    const postId = canonicalCreationAsset?.postId;
+    const currentPlanner = latestStateRef.current?.planner;
+    if (!assetId || !postId || !currentPlanner) throw new Error("当前 canonical asset 已失效，请返回内容库重新选择");
+    const posts = Array.isArray(currentPlanner.posts) ? currentPlanner.posts : [];
+    const assets = Array.isArray(currentPlanner.assets) ? currentPlanner.assets : [];
+    const post = posts.find((item) => item.id === postId);
+    const asset = assets.find((item) => item.id === assetId);
+    if (!post || !asset || post.assetId !== assetId) throw new Error("canonical content identity 不一致，已停止自动覆盖");
+    const locked = Boolean(asset.lockedAt || posts.some((item) => item.assetId === assetId && item.scheduleSnapshot?.status === "published"));
+    const protectedFields = ["text", "images", "location", "visibility", "date", "slot"];
+    if (locked && protectedFields.some((field) => Object.prototype.hasOwnProperty.call(patch, field))) {
+      throw new Error("已发布内容的正文、素材和排期已锁定；分类与标签仍可编辑");
+    }
+    const nextContentType = Object.prototype.hasOwnProperty.call(patch, "contentType")
+      ? (patch.contentType === "state" ? "share" : patch.contentType)
+      : (asset.contentType === "state" ? "share" : asset.contentType || "share");
+    const nextTags = Object.prototype.hasOwnProperty.call(patch, "tags")
+      ? [...new Set((patch.tags || []).map((tag) => String(tag || "").trim()).filter(Boolean))]
+      : [...(asset.tags || [])];
+    const nextImages = Object.prototype.hasOwnProperty.call(patch, "images")
+      ? (patch.images || []).slice(0, 9)
+      : [...(asset.images || [])];
+    const nextMediaAnnotations = Object.prototype.hasOwnProperty.call(patch, "mediaAnnotations")
+      ? pruneMediaAnnotationMap(patch.mediaAnnotations, nextImages, asset.id)
+      : pruneMediaAnnotationMap(asset.mediaAnnotations, nextImages, asset.id);
+    if (nextImages.some((media) => {
+      const source = typeof media === "string" ? media : media?.src;
+      return typeof source === "string" && source.startsWith("data:");
+    })) throw new Error("Library 不接受内存 Data URL，请重新导入该媒体");
+    const now = new Date().toISOString();
+    const previousContentType = asset.contentType === "state" ? "share" : asset.contentType || "share";
+    let adFields = {};
+    if (nextContentType === "ad") {
+      const existingVariants = Array.isArray(asset.copyVariants) ? asset.copyVariants : [];
+      const text = Object.prototype.hasOwnProperty.call(patch, "text") ? String(patch.text || "") : asset.text || "";
+      const copyVariants = existingVariants.length
+        ? existingVariants.map((variant, index) => index === 0 && Object.prototype.hasOwnProperty.call(patch, "text") ? { ...variant, text, updatedAt: now } : variant)
+        : [{ id: `copy-${asset.id}-${Date.now()}`, label: "文案 1", text, createdAt: now, updatedAt: now }];
+      adFields = {
+        assetModel: asset.assetModel || "content-scheme-v2",
+        imageSetId: asset.imageSetId || `image-set-${asset.id}`,
+        adStatus: asset.adStatus || "active",
+        copyVariants,
+      };
+    } else if (previousContentType === "ad") {
+      adFields = { assetModel: undefined, imageSetId: undefined, adStatus: undefined, copyVariants: undefined };
+    }
+    const nextAsset = {
+      ...asset,
+      ...adFields,
+      ...(Object.prototype.hasOwnProperty.call(patch, "contentType") ? { contentType: nextContentType } : {}),
+      ...(Object.prototype.hasOwnProperty.call(patch, "text") ? { text: String(patch.text || "") } : {}),
+      ...(Object.prototype.hasOwnProperty.call(patch, "images") ? { images: nextImages } : {}),
+      mediaAnnotations: nextMediaAnnotations,
+      ...(Object.prototype.hasOwnProperty.call(patch, "location") ? { location: String(patch.location || "") } : {}),
+      ...(Object.prototype.hasOwnProperty.call(patch, "visibility") ? { visibility: String(patch.visibility || "公开") } : {}),
+      ...(Object.prototype.hasOwnProperty.call(patch, "tags") ? { tags: nextTags } : {}),
+      updatedAt: now,
+    };
+    const nextPost = {
+      ...post,
+      ...(Object.prototype.hasOwnProperty.call(patch, "date") ? { date: patch.date } : {}),
+      ...(Object.prototype.hasOwnProperty.call(patch, "slot") ? { slot: patch.slot } : {}),
+      draftRevision: Number(post.draftRevision || 0) + 1,
+    };
+    const typedTags = [...(currentPlanner.tags || [])];
+    nextTags.forEach((name) => {
+      const exists = typedTags.some((tag) => typeof tag === "object" && tag?.name === name && (tag.type === nextContentType || tag.contentType === nextContentType));
+      if (!exists) typedTags.push({ name, type: nextContentType });
+    });
+    const nextPlanner = {
+      ...currentPlanner,
+      posts: posts.map((item) => item.id === postId ? nextPost : item),
+      assets: assets.map((item) => item.id === assetId ? nextAsset : item),
+      tags: typedTags,
+      selectedId: postId,
+    };
+    if (commit) return commitPlannerData(nextPlanner);
+    updatePlannerData(nextPlanner, { immediate });
+    return null;
+  }, [canonicalCreationAsset?.assetId, canonicalCreationAsset?.postId, commitPlannerData, updatePlannerData]);
+
+  const watermarkPreviewImages = (() => {
+    const posts = Array.isArray(plannerData?.posts) ? plannerData.posts : [];
+    const assets = Array.isArray(plannerData?.assets) ? plannerData.assets : [];
+    const selectedPost = posts.find((post) => post.id === plannerData?.selectedId) || posts[0];
+    const selectedAsset = selectedPost?.assetId ? assets.find((asset) => asset.id === selectedPost.assetId) : null;
+    const images = selectedAsset?.images?.length ? selectedAsset.images : selectedPost?.images;
+    return Array.isArray(images) ? images.slice(0, 9) : [];
+  })();
+  const saveErrorBanner = (saveStatus === "error" || saveStatus === "conflict") && saveError
+    ? <div className="morrow-save-error" role="alert"><span>{saveStatus === "conflict" ? "Library 同步冲突" : "Library 同步失败"}：{saveError}</span>{saveStatus !== "conflict" && <button type="button" onClick={() => void flushPendingSave()}>重试同步</button>}</div>
+    : null;
+
+  const licenseLocked = !licenseStatus?.valid;
+  const licenseGate = <LicenseGate status={licenseStatus} checking={licenseChecking} preservedDraft={everAuthorized} onActivated={acceptLicense} />;
+  const lockOverlay = licenseLocked ? <div className="morrow-license-lock-overlay" role="dialog" aria-modal="true" aria-label="MORROW 授权验证">{licenseGate}</div> : null;
+  const licenseDetails = licenseDetailsOpen && !licenseLocked
+    ? <LicenseStatusDialog status={licenseStatus} onActivated={(result) => { acceptLicense(result); if (result.valid && !result.controlApplied) setLicenseDetailsOpen(false); }} onClose={() => setLicenseDetailsOpen(false)} />
+    : null;
+  const closeConfirmation = licenseCloseOpen ? <LicenseCloseConfirmation onDecision={(allowed) => { setLicenseCloseOpen(false); const resolve = licenseCloseResolverRef.current; licenseCloseResolverRef.current = null; resolve?.(allowed); }} /> : null;
+  if (!everAuthorized) return licenseGate;
+
+  if (area === "home") {
+    return (
+      <><div className="app-shell morrow-app-shell morrow-launch-shell" inert={licenseLocked ? true : undefined} aria-hidden={licenseLocked || undefined}>
+        <MorrowLaunchScreen onPublish={() => setArea("publish")} onOpenMoments={() => navigateWorkspace("moments-simulator")} onOpenChat={() => navigateWorkspace("chat-simulator")} />
+        <div className="morrow-launch-license"><LicenseStatusButton status={licenseStatus} onClick={() => setLicenseDetailsOpen(true)} />{licenseStatus?.adminAvailable && <button type="button" onClick={() => setLicenseAdminOpen(true)}>用户授权管理</button>}</div>
+        {saveErrorBanner}
+        {libraryManagerOpen && <LibraryManager directory={libraryDirectory} libraries={libraries} busy={libraryBusy} message={libraryMessage} newName={newLibraryName} onNewNameChange={setNewLibraryName} onCreate={createLibrary} onOpen={openLibrary} onReveal={revealLibrary} onPickOpen={pickAndOpenLibrary} onBackup={backupLibrary} onRefresh={() => runLibraryAction(refreshLibraryManager, "Library 列表已刷新。")} onClose={() => setLibraryManagerOpen(false)} />}
+        {licenseAdminOpen && <LicenseAdminDialog currentDeviceCode={licenseStatus?.deviceCode} onClose={() => setLicenseAdminOpen(false)} />}
+      </div>{lockOverlay}{licenseDetails}{closeConfirmation}</>
+    );
+  }
+
+  return (
+    <><div className={`app-shell morrow-app-shell${area === "create" ? " morrow-creation-shell" : ""}`} inert={licenseLocked ? true : undefined} aria-hidden={licenseLocked || undefined}>
+      <header className="app-header morrow-app-header">
+        <button className="morrow-header-brand-button" type="button" onClick={() => void navigateWorkspace("home")} aria-label="返回 MORROW 首页"><MorrowBrand /></button>
+        <MorrowGlobalNavigation area={area} page={page} creationWorkspace={creationWorkspace} onNavigate={navigateWorkspace} />
+        <div className="morrow-header-actions">
+          <MorrowGlobalTools onOpenLibrary={openLibraryManager} onOpenPeople={openGlobalPeopleLibrary} />
+          <LicenseStatusButton status={licenseStatus} onClick={() => setLicenseDetailsOpen(true)} />
+        </div>
+      </header>
+      <div className="morrow-creation-persistent" style={{ display: area === "create" ? "contents" : "none" }} aria-hidden={area !== "create"}>
+        <CreationStudio onCreateAsset={openCreatedAsset} canonicalAsset={canonicalCreationAsset} onCanonicalChange={updateCanonicalCreationAsset} entryWorkspace={creationWorkspace} lockWorkspace />
+      </div>
+      {saveErrorBanner}
+      {area !== "create" && page === "workbench" && <div className="morrow-section-toolbar" aria-label="发布工作台工具">
+        <span>发布工作台</span>
+        <div>
+          <button className={watermarkOpen ? "is-active" : ""} onClick={() => setWatermarkOpen(true)}><Stamp size={16} />水印</button>
+          <button onClick={() => window.dispatchEvent(new CustomEvent("planner:open-account-settings"))}><User size={16} />账号设置</button>
+          {licenseStatus?.adminAvailable && <button onClick={() => setLicenseAdminOpen(true)}><Key size={16} />用户授权</button>}
+        </div>
+      </div>}
+      {area !== "create" && (
+        libraryReady
+          ? <PlannerDemo key={librarySessionKey} initialData={plannerData} onDataChange={updatePlannerData} onCommitDataChange={commitPlannerData} onFlushDataChange={flushPendingSave} syncStatus={saveStatus} syncError={saveError} page={page} onPageChange={setPage} onCanonicalAssetSelect={setCanonicalCreationAssetId} profile={profile} theme={theme} watermark={watermark} onWatermarkChange={setWatermark} onUpdateProfile={updateProfile} onUploadProfileImage={uploadProfileImage} onRecropProfileImage={recropProfileImage} creationAssetRequest={creationAssetRequest} onCreationAssetRequestConsumed={consumeCreatedAsset} />
+          : <main className="morrow-loading"><strong>MORROW</strong><span>正在打开资源库…</span></main>
+      )}
+      {libraryManagerOpen && <LibraryManager directory={libraryDirectory} libraries={libraries} busy={libraryBusy} message={libraryMessage} newName={newLibraryName} onNewNameChange={setNewLibraryName} onCreate={createLibrary} onOpen={openLibrary} onReveal={revealLibrary} onPickOpen={pickAndOpenLibrary} onBackup={backupLibrary} onRefresh={() => runLibraryAction(refreshLibraryManager, "Library 列表已刷新。")} onClose={() => setLibraryManagerOpen(false)} />}
+      {peopleLibraryOpen && <PeopleLibraryDialog title="人物库" people={globalPeople} busy={peopleLibraryBusy} sharedAvatarSource={sharedAvatarSource} writebackMode="readonly" onRefresh={() => void refreshPeopleLibrary()} onClose={() => setPeopleLibraryOpen(false)} />}
+      {licenseAdminOpen && <LicenseAdminDialog currentDeviceCode={licenseStatus?.deviceCode} onClose={() => setLicenseAdminOpen(false)} />}
+      {watermarkOpen && <WatermarkSettingsDialog value={watermark} onChange={setWatermark} previewImages={watermarkPreviewImages} onClose={() => setWatermarkOpen(false)} />}
+      {cropper && <ProfileCropModal cropper={cropper} setCropper={setCropper} onCancel={() => setCropper(null)} onConfirm={confirmCrop} busy={cropBusy} />}
+    </div>{lockOverlay}{licenseDetails}{closeConfirmation}</>
+  );
+}

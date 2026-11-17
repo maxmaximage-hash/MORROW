@@ -1,0 +1,36 @@
+{
+  "name": "@gravity/privacy-editor",
+  "version": "1.2.0-rc.1",
+  "private": true,
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./schema": "./schema.js",
+    "./mosaic": "./mosaic.js",
+    "./renderer": "./renderer.js",
+    "./react": "./react.jsx",
+    "./node": "./node.cjs",
+    "./styles": "./privacy-editor.css"
+  },
+  "files": [
+    "README.md",
+    "index.js",
+    "schema.js",
+    "mosaic.js",
+    "renderer.js",
+    "react.jsx",
+    "node.cjs",
+    "privacy-editor.css"
+  ],
+  "peerDependencies": {
+    "@phosphor-icons/react": "^2.1.10",
+    "react": "^19.2.0",
+    "sharp": ">=0.32.6"
+  },
+  "peerDependenciesMeta": {
+    "sharp": {
+      "optional": true
+    }
+  }
+}

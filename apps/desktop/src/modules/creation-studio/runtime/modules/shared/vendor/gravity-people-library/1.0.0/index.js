@@ -1,0 +1,28 @@
+export {
+  PEOPLE_LIBRARY_ACCESS_MODES,
+  PEOPLE_LIBRARY_GENDERS,
+  PEOPLE_LIBRARY_VERSION,
+  assertPeopleLibraryAdapter,
+  avatarFilesToPayload,
+  createPeopleLibraryAccessPolicy,
+  createPersonId,
+  filterPeople,
+  isAvatarImageFile,
+  mergePeople,
+  normalizeGender,
+  normalizePeopleLibrary,
+  normalizePerson,
+  peopleFromAvatarFiles,
+  peopleLibraryStats,
+  personIdentityKey,
+  personNameFromAvatarFileName,
+  removePersonFromLibrary,
+  sanitizePeopleLibraryForDistribution,
+  uniquePeople,
+  updatePersonInLibrary,
+} from "./core.js";
+export {
+  PeopleLibraryDialog,
+  PeopleLibraryPicker,
+  usePeopleLibrary,
+} from "./PeopleLibrary.jsx";

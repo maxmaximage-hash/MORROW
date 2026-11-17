@@ -1,0 +1,22 @@
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+
+const source = await fs.readFile(new URL("../src/modules/creation-studio/runtime/App.jsx", import.meta.url), "utf8");
+const componentStart = source.indexOf("function SimulatorToolbar");
+const componentEnd = source.indexOf("export function App", componentStart);
+assert(componentStart >= 0 && componentEnd > componentStart, "共享顶部工具栏组件缺失");
+const toolbar = source.slice(componentStart, componentEnd);
+assert(source.includes("<SimulatorToolbar"), "应用未调用共享顶部工具栏组件");
+assert(toolbar.includes("<Plus size={17} />新建"), "新建按钮图标或文案错误");
+assert(toolbar.includes("<Moon size={17} />"), "切换按钮必须使用月亮图标");
+assert(toolbar.includes("<PaperPlaneTilt size={17} />"), "加入内容库按钮必须使用纸飞机图标");
+assert(toolbar.includes("<FolderOpen size={17} />项目管理"), "项目管理按钮必须使用文件夹图标");
+assert(toolbar.includes("<FloppyDisk size={17} />"), "保存项目按钮必须使用保存图标");
+const order = ["<Plus size={17} />新建", "<Moon size={17} />", "<PaperPlaneTilt size={17} />", "<FolderOpen size={17} />项目管理", "aria-label=\"保存项目\""];
+const positions = order.map((label) => toolbar.indexOf(label));
+assert(positions.every((position) => position >= 0), "顶部五按钮结构不完整");
+assert(positions.every((position, index) => index === 0 || position > positions[index - 1]), "顶部五按钮顺序不一致");
+assert(toolbar.includes('"切换到黑色"'), "切换按钮黑色文案错误");
+assert(toolbar.includes('"加入到内容库"'), "加入内容库文案错误");
+assert(toolbar.includes('"保存项目"'), "保存项目文案错误");
+console.log("顶部工具栏五按钮结构验证通过");

@@ -1,0 +1,8 @@
+node_modules/
+dist/
+release/
+native/bin/
+local-app/
+.DS_Store
+*.log
+.migration-baseline-*.tar.gz

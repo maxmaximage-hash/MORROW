@@ -1,0 +1,207 @@
+.phone-status {
+  --phone-status-height: 48px;
+  --phone-status-padding-top: 17px;
+  --phone-status-padding-right: 31px;
+  --phone-status-padding-left: 48px;
+  --phone-status-time-size: 17px;
+  --phone-status-time-line: 20px;
+  --phone-status-group-height: 18px;
+  --phone-status-group-gap: 5.5px;
+  --phone-status-group-shift: 2px;
+  --phone-signal-width: 22px;
+  --phone-signal-height: 14px;
+  --phone-signal-bar-width: 3.67px;
+  --phone-signal-gap: 2.33px;
+  --phone-signal-bar-1: 5px;
+  --phone-signal-bar-2: 8px;
+  --phone-signal-bar-3: 11px;
+  --phone-signal-bar-4: 14px;
+  --phone-wifi-width: 24.5px;
+  --phone-wifi-height: 18px;
+  --phone-battery-width: 28px;
+  --phone-battery-height: 15px;
+  height: var(--phone-status-height);
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: var(--phone-status-padding-top) var(--phone-status-padding-right) 0 var(--phone-status-padding-left);
+  color: var(--phone-text);
+}
+
+.phone-status strong {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  font-size: var(--phone-status-time-size);
+  line-height: var(--phone-status-time-line);
+  font-weight: 650;
+  letter-spacing: 0;
+}
+
+.status-native-group {
+  height: var(--phone-status-group-height);
+  display: flex;
+  align-items: center;
+  gap: var(--phone-status-group-gap);
+  color: var(--phone-text);
+  transform: translateY(var(--phone-status-group-shift));
+}
+
+.native-signal {
+  width: var(--phone-signal-width);
+  height: var(--phone-signal-height);
+  display: grid;
+  grid-template-columns: repeat(4, var(--phone-signal-bar-width));
+  align-items: end;
+  justify-content: center;
+  gap: var(--phone-signal-gap);
+}
+
+.native-signal i {
+  width: var(--phone-signal-bar-width);
+  display: block;
+  border-radius: 1.2px 1.2px .8px .8px;
+  background: #8e8e93;
+}
+
+.native-signal i:nth-child(1) { height: var(--phone-signal-bar-1); }
+.native-signal i:nth-child(2) { height: var(--phone-signal-bar-2); }
+.native-signal i:nth-child(3) { height: var(--phone-signal-bar-3); }
+.native-signal i:nth-child(4) { height: var(--phone-signal-bar-4); }
+.native-signal i.is-active { background: currentColor; }
+
+.native-wifi {
+  width: var(--phone-wifi-width);
+  height: var(--phone-wifi-height);
+  display: block;
+  overflow: visible;
+  color: inherit;
+}
+
+.native-wifi-arc {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.42;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.native-wifi-dot { fill: currentColor; stroke: none; }
+.native-wifi.is-offline { opacity: .24; }
+
+.native-battery {
+  width: var(--phone-battery-width);
+  height: var(--phone-battery-height);
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: 0 0 var(--phone-battery-width);
+  overflow: visible;
+  border-radius: 5px;
+}
+
+.native-battery::after {
+  content: "";
+  width: 2px;
+  height: 7px;
+  position: absolute;
+  top: 4px;
+  right: -3px;
+  border-radius: 0 2px 2px 0;
+  background: #b9b9b9;
+}
+
+.native-battery-body {
+  width: 100%;
+  height: 100%;
+  position: relative;
+  display: grid;
+  overflow: hidden;
+  place-items: center;
+  border-radius: inherit;
+  background: #b9b9b9;
+  isolation: isolate;
+}
+
+.native-battery-body > i {
+  position: absolute;
+  z-index: 0;
+  inset: 0 auto 0 0;
+  max-width: 100%;
+  border-radius: 0 1.5px 1.5px 0;
+  background: currentColor;
+}
+
+.native-battery-body > i.is-full { border-radius: 0; }
+
+.native-battery b {
+  position: relative;
+  z-index: 1;
+  color: var(--phone-bg);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  font-size: 12.5px;
+  line-height: 1;
+  font-weight: 750;
+  letter-spacing: 0;
+}
+
+.native-battery b.is-three-digit { font-size: 10px; }
+.native-battery.is-low { color: #ff3b30; }
+.native-battery.is-low-power { color: #ffd60a; }
+.native-battery.is-low b,
+.native-battery.is-low-power b { color: #fff; }
+
+/* The legacy Moments layout remains 390px and is zoomed to the 430px canvas. */
+.phone-screen .phone-status {
+  --phone-status-height: 43.535px;
+  --phone-status-padding-top: 15.419px;
+  --phone-status-padding-right: 28.116px;
+  --phone-status-padding-left: 43.535px;
+  --phone-status-time-size: 15.419px;
+  --phone-status-time-line: 18.14px;
+  --phone-status-group-height: 16.326px;
+  --phone-status-group-gap: 4.988px;
+  --phone-status-group-shift: 1.814px;
+  --phone-signal-width: 19.953px;
+  --phone-signal-height: 12.698px;
+  --phone-signal-bar-width: 3.33px;
+  --phone-signal-gap: 2.116px;
+  --phone-signal-bar-1: 4.535px;
+  --phone-signal-bar-2: 7.256px;
+  --phone-signal-bar-3: 9.977px;
+  --phone-signal-bar-4: 12.698px;
+  --phone-wifi-width: 22.209px;
+  --phone-wifi-height: 16.326px;
+  --phone-battery-width: 25.395px;
+  --phone-battery-height: 13.605px;
+}
+
+.phone-screen .native-battery::after {
+  width: 1.814px;
+  height: 6.349px;
+  top: 3.628px;
+  right: -2.721px;
+}
+
+.phone-screen .native-battery b { font-size: 11.628px; }
+.phone-screen .native-battery b.is-three-digit { font-size: 9.07px; }
+
+.phone-native-nav-icon {
+  width: 24px;
+  height: 24px;
+  display: block;
+  flex: 0 0 24px;
+  color: inherit;
+  background: currentColor;
+  mask-position: center;
+  mask-repeat: no-repeat;
+  mask-size: 24px 24px;
+}
+
+.phone-native-nav-icon.is-back { mask-image: url("/chat/native/nav-back.png"); }
+.phone-native-nav-icon.is-more { mask-image: url("/chat/native/nav-more.png"); }
+
+.phone-screen .phone-native-nav-icon {
+  width: 21.767px;
+  height: 21.767px;
+  flex-basis: 21.767px;
+  mask-size: 21.767px 21.767px;
+}

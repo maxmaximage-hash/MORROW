@@ -1,0 +1,134 @@
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const { app, BrowserWindow } = require("electron");
+const root = path.resolve(__dirname, "..");
+
+async function waitFor(window, expression, message) {
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    if (await window.webContents.executeJavaScript(`Boolean(${expression})`)) return;
+    await new Promise((resolve) => setTimeout(resolve, 30));
+  }
+  throw new Error(message);
+}
+async function setValue(window, selector, value) {
+  await window.webContents.executeJavaScript(`(() => { const node = document.querySelector(${JSON.stringify(selector)}); const prototype = node instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype; Object.getOwnPropertyDescriptor(prototype, 'value').set.call(node, ${JSON.stringify(value)}); node.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+}
+async function run() {
+  const { createServer } = await import("vite");
+  const server = await createServer({ root, logLevel: "error", server: { host: "127.0.0.1", port: 0, strictPort: false } });
+  await server.listen();
+  const base = `http://127.0.0.1:${server.httpServer.address().port}`;
+  const window = new BrowserWindow({ width: 1500, height: 1000, show: false, webPreferences: { backgroundThrottling: false, contextIsolation: true, nodeIntegration: false } });
+  try {
+    await window.loadURL(`${base}/scripts/fixtures/license-session.html`);
+    await waitFor(window, "window.__licenseFixture?.status?.valid && document.querySelector('#draft')", "授权夹具未就绪");
+    await setValue(window, "#draft", "原始未同步草稿");
+    await window.webContents.executeJavaScript("window.__draftNode = document.querySelector('#draft');");
+    for (let index = 0; index < 3; index += 1) await window.webContents.executeJavaScript("window.__licenseFixture.advance(30000)");
+    assert.equal(await window.webContents.executeJavaScript("window.__licenseFixture.calls"), 4, "授权状态必须持续多周期轮询");
+    await window.webContents.executeJavaScript("window.__licenseFixture.advance(29999)");
+    assert.equal(await window.webContents.executeJavaScript("window.__licenseFixture.status.valid"), true, "截止前不得提前锁定");
+    await window.webContents.executeJavaScript("window.__licenseFixture.advance(1)");
+    await waitFor(window, "document.querySelector('.morrow-license-lock-overlay') && window.__licenseFixture.status.reason === 'expired'", "精确截止时未锁定");
+    assert.equal(await window.webContents.executeJavaScript("document.querySelector('#draft') === window.__draftNode && window.__draftNode.value === '原始未同步草稿' && document.querySelector('#preserved-workspace').inert"), true, "锁定必须保全草稿DOM并阻止交互");
+    await window.webContents.executeJavaScript("window.__licenseFixture.expires = window.__licenseFixture.now + 120000;");
+    await setValue(window, ".license-lock-panel textarea", "fixture-renewal");
+    await window.webContents.executeJavaScript("document.querySelector('.license-activate-button').click()");
+    await waitFor(window, "!document.querySelector('.morrow-license-lock-overlay')", "续期后未恢复");
+    assert.equal(await window.webContents.executeJavaScript("document.querySelector('#draft') === window.__draftNode && window.__draftNode.value === '原始未同步草稿'"), true, "续期不得重建原草稿组件");
+    await window.webContents.executeJavaScript("window.__licenseFixture.mode = 'failure'; window.__licenseFixture.advance(30000)");
+    assert.equal(await window.webContents.executeJavaScript("window.__licenseFixture.status.valid && window.__licenseFixture.status.offline"), true, "短暂错误应保留有限宽限");
+    await window.webContents.executeJavaScript("window.__licenseFixture.advance(14999)");
+    assert.equal(await window.webContents.executeJavaScript("window.__licenseFixture.status.valid"), true);
+    await window.webContents.executeJavaScript("window.__licenseFixture.advance(1)");
+    await waitFor(window, "window.__licenseFixture.status.valid === false && window.__licenseFixture.status.reason === 'service'", "网络失败不得无限保留有效状态");
+    await window.webContents.executeJavaScript("window.__licenseFixture.expires = window.__licenseFixture.now + 1000; window.__licenseFixture.accept(window.__licenseFixture.active()); window.__licenseFixture.refresh();");
+    await window.webContents.executeJavaScript("window.__licenseFixture.advance(1000)");
+    await waitFor(window, "window.__licenseFixture.status.reason === 'expired'", "宽限不得超过授权截止时间");
+    await window.webContents.executeJavaScript("window.__licenseFixture.mode='success'; window.__licenseFixture.expires=window.__licenseFixture.now+120000; window.__licenseFixture.accept(window.__licenseFixture.active());");
+    await window.webContents.executeJavaScript("void (window.__late423Promise=fetch('/api/morrow/delayed-denial')); window.__licenseFixture.generation=2; window.__licenseFixture.accept(window.__licenseFixture.active()); window.__licenseFixture.mode='defer-status'; window.__licenseFixture.completeDeferredStatus=null; window.__licenseFixture.completeDelayedDenial();");
+    await window.webContents.executeJavaScript("window.__late423Promise");
+    await waitFor(window, "typeof window.__licenseFixture.completeDeferredStatus==='function'", "旧423应触发重新核验");
+    assert.equal(await window.webContents.executeJavaScript("window.__licenseFixture.status.valid && window.__licenseFixture.status.generation===2 && !document.querySelector('.morrow-license-lock-overlay')"), true, "续期后的新授权不得被晚到的旧423锁定");
+    await window.webContents.executeJavaScript("window.__licenseFixture.mode='success'; window.__licenseFixture.completeDeferredStatus();");
+    await window.webContents.executeJavaScript("(() => { Object.defineProperty(performance,'now',{value:()=>42000,configurable:true}); try { window.__oldIpcStarted=performance.timeOrigin+performance.now(); window.__licenseFixture.generation=3; window.__licenseFixture.accept(window.__licenseFixture.active()); window.__licenseFixture.mode='defer-status'; window.__licenseFixture.completeDeferredStatus=null; window.dispatchEvent(new CustomEvent('morrow:license-invalid',{detail:{license:{valid:false,reason:'service'},requestStartedAt:window.__oldIpcStarted}})); } finally { delete performance.now; } })()");
+    await waitFor(window, "typeof window.__licenseFixture.completeDeferredStatus==='function'", "旧IPC应触发重新核验");
+    assert.equal(await window.webContents.executeJavaScript("window.__licenseFixture.status.valid && window.__licenseFixture.status.generation===3"), true, "旧IPC拒绝不得锁定新授权");
+    await window.webContents.executeJavaScript("window.__licenseFixture.mode='success'; window.__licenseFixture.completeDeferredStatus();");
+    await window.webContents.executeJavaScript("window.__licenseFixture.mode='defer-status'; window.__licenseFixture.completeDeferredStatus=null; window.dispatchEvent(new CustomEvent('morrow:license-invalid',{detail:{license:{valid:false,reason:'expired',licenseId:'fixture-1',generation:1}}}));");
+    await waitFor(window, "typeof window.__licenseFixture.completeDeferredStatus==='function'", "旧代授权事件应触发重新核验");
+    assert.equal(await window.webContents.executeJavaScript("window.__licenseFixture.status.valid && window.__licenseFixture.status.generation===3"), true, "旧代授权身份不得覆盖新授权");
+    await window.webContents.executeJavaScript("window.__licenseFixture.mode='success'; window.__licenseFixture.completeDeferredStatus();");
+    await window.webContents.executeJavaScript("fetch('/api/morrow/denied-business')");
+    await waitFor(window, "window.__licenseFixture.status.valid === false && document.querySelector('.morrow-license-lock-overlay')", "业务423必须立即锁定");
+    await window.webContents.executeJavaScript("window.__licenseFixture.expires=window.__licenseFixture.now+120000; window.__licenseFixture.accept(window.__licenseFixture.active()); Object.defineProperty(document,'visibilityState',{value:'visible',configurable:true}); window.__licenseFixture.now+=120001; window.dispatchEvent(new Event('focus'));");
+    await waitFor(window, "window.__licenseFixture.status.reason==='expired'", "休眠跨过截止时间后focus必须立即锁定");
+    await window.webContents.executeJavaScript("window.__licenseFixture.expires=window.__licenseFixture.now+120000; window.__licenseFixture.accept(window.__licenseFixture.active()); window.__licenseFixture.now+=120001; document.dispatchEvent(new Event('visibilitychange'));");
+    await waitFor(window, "window.__licenseFixture.status.reason==='expired'", "页面恢复可见时必须立即核对截止时间");
+    await window.webContents.executeJavaScript("window.__licenseFixture.accept({valid:true,reason:'active'})");
+    await waitFor(window, "window.__licenseFixture.status.reason === 'invalid'", "缺少截止时间的普通用户状态必须拒绝");
+    await window.webContents.executeJavaScript("window.__licenseFixture.expires=window.__licenseFixture.now+120000; window.__licenseFixture.accept(window.__licenseFixture.active()); window.__licenseFixture.openAdmin();");
+    await waitFor(window, "document.querySelector('.license-center--overview') && document.querySelector('.license-device-row')", "管理授权夹具未就绪");
+    await window.webContents.executeJavaScript("Array.from(document.querySelectorAll('.license-center-header button')).find(node=>node.textContent.includes('新增授权')).click()");
+    await waitFor(window, "document.querySelector('.license-center-form')", "新建授权表单未打开");
+    await setValue(window, "[aria-label='授权用户名称']", "新授权用户");
+    await setValue(window, "[aria-label='授权设备码']", "11112222333344445555666677778888");
+    await setValue(window, "[aria-label='授权截止时间']", "2027-01-02T03:04:05");
+    await window.webContents.executeJavaScript("document.querySelector('.license-center-form button[type=submit]').click()");
+    await waitFor(window, "window.__licenseFixture.issuePayload?.expiresAt", "精确时间签发未请求");
+    assert.equal(await window.webContents.executeJavaScript("window.__licenseFixture.issuePayload.expiresAt"), "2027-01-02T03:04:05+08:00", "截止时间必须显式固定北京时间并保留秒");
+    await waitFor(window, "document.querySelector('.license-success-page')", "签发后应进入独立交付态");
+    assert.equal(await window.webContents.executeJavaScript("document.querySelector('.license-success-card').textContent.includes('03:04:05') && document.querySelector('.license-success-card').textContent.includes('UTC+8')"), true, "界面必须展示精确北京时间");
+    await window.webContents.executeJavaScript("document.querySelector('[aria-label=\"关闭授权管理\"]').click(); window.__licenseFixture.accept({valid:false,reason:'missing'}); window.__licenseFixture.activation={valid:false,reason:'revoked',controlApplied:true};");
+    await setValue(window, ".license-lock-panel textarea", "fixture-control");
+    await window.webContents.executeJavaScript("document.querySelector('.license-activate-button').click()");
+    await waitFor(window, "document.querySelector('.license-message')?.textContent.includes('撤销凭证已应用') && window.__licenseFixture.status.reason==='revoked'", "撤销凭证不得显示成激活成功");
+    const invalidCalls = await window.webContents.executeJavaScript("window.__licenseFixture.mode='invalid'; window.__licenseFixture.calls");
+    for (let index = 0; index < 3; index += 1) await window.webContents.executeJavaScript("window.__licenseFixture.advance(3000)");
+    assert.equal(await window.webContents.executeJavaScript("window.__licenseFixture.calls"), invalidCalls + 3, "未授权也必须持续多周期重试");
+    console.log("license session Chromium regression passed: repeated polling, exact expiry, finite outage grace, 423, renewal, inert and draft identity");
+
+    await window.loadURL(`${base}/scripts/fixtures/morrow-autosync.html`);
+    await waitFor(window, "window.__morrowBeforeClose && document.querySelector('.morrow-launch-actions button.publish')", "MorrowApp隔离夹具未就绪");
+    await window.webContents.executeJavaScript("document.querySelector('.morrow-launch-actions button.publish').click()");
+    await window.webContents.executeJavaScript("Array.from(document.querySelectorAll('.morrow-global-navigation button')).find(node=>node.textContent.includes('朋友圈内容库')).click()");
+    await waitFor(window, "document.querySelector('.library-item')", "内容库未加载");
+    await setValue(window, ".library-search-input", "MorrowApp 自动同步核心");
+    await waitFor(window, "Array.from(document.querySelectorAll('.library-item')).some(node=>node.textContent.includes('MorrowApp 自动同步核心'))", "测试资产不存在");
+    await window.webContents.executeJavaScript("Array.from(Array.from(document.querySelectorAll('.library-item')).find(node=>node.textContent.includes('MorrowApp 自动同步核心')).querySelectorAll('button')).find(node=>node.textContent.trim()==='编辑').click()");
+    await waitFor(window, "document.querySelector('.library-content-editor textarea')", "编辑器未打开");
+    await window.webContents.executeJavaScript("window.__morrowHostMode='error'; window.__preservedEditor=document.querySelector('.library-content-editor'); window.__libraryReadsBeforeLock=window.__morrowLibraryReads;");
+    await setValue(window, ".library-content-editor textarea", "授权到期时必须保全的草稿");
+    await window.webContents.executeJavaScript("fetch('/api/morrow/audit-denied')");
+    await waitFor(window, "document.querySelector('.morrow-license-lock-overlay')", "MorrowApp未处理423锁定");
+    assert.equal(await window.webContents.executeJavaScript("document.querySelector('.library-content-editor')===window.__preservedEditor && document.querySelector('.library-content-editor textarea').value==='授权到期时必须保全的草稿'"), true);
+    await window.webContents.executeJavaScript("window.__saveAttemptsAtLock=window.__morrowSaveAttempts.length; void window.__morrowBeforeClose();");
+    await waitFor(window, "document.querySelector('.license-close-dialog')", "未同步草稿应先显示退出确认");
+    assert.equal(await window.webContents.executeJavaScript("document.activeElement===document.querySelector('.license-close-dialog button:first-child')"), true, "未同步退出的默认焦点必须是取消");
+    await window.webContents.executeJavaScript("document.querySelector('.license-close-dialog button:first-child').click()");
+    await waitFor(window, "window.__morrowCloseResults.at(-1)?.saved===false", "锁定草稿默认应允许取消退出");
+    assert.equal(await window.webContents.executeJavaScript("window.__morrowSaveAttempts.length===window.__saveAttemptsAtLock"), true, "锁定关闭不得写入Library");
+    await window.webContents.executeJavaScript("window.__morrowHostMode='success';");
+    await setValue(window, ".morrow-license-lock-overlay textarea", "fixture-renewal");
+    await window.webContents.executeJavaScript("document.querySelector('.morrow-license-lock-overlay .license-activate-button').click()");
+    await waitFor(window, "!document.querySelector('.morrow-license-lock-overlay')", "MorrowApp续期未恢复");
+    assert.equal(await window.webContents.executeJavaScript("document.querySelector('.library-content-editor')===window.__preservedEditor && document.querySelector('.library-content-editor textarea').value==='授权到期时必须保全的草稿' && window.__morrowLibraryReads===window.__libraryReadsBeforeLock"), true, "续期不得重新hydrate覆盖未同步草稿");
+    await waitFor(window, "window.__morrowHost.state.planner.assets.find(item=>item.id==='morrow-core-asset')?.text==='授权到期时必须保全的草稿'", "续期后未恢复同步");
+    await window.loadURL(`${base}/scripts/fixtures/morrow-autosync.html`);
+    await waitFor(window, "window.__morrowBeforeClose && document.querySelector('.morrow-launch-actions button.create')", "隐藏创作草稿夹具未加载");
+    await window.webContents.executeJavaScript("document.querySelector('.morrow-launch-actions button.create').click()");
+    await waitFor(window, "document.querySelector('.morrow-creation-runtime')?.shadowRoot?.querySelector('textarea')", "创作草稿输入框未挂载");
+    await window.webContents.executeJavaScript("(() => { const node=document.querySelector('.morrow-creation-runtime').shadowRoot.querySelector('textarea'); window.__independentCreationDraft=node; Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(node,'切出工作区后仍须保留的独立草稿'); node.dispatchEvent(new Event('input',{bubbles:true})); })()");
+    await window.webContents.executeJavaScript("Array.from(document.querySelectorAll('.morrow-global-navigation button')).find(node=>node.textContent.includes('发布工作台')).click()");
+    await waitFor(window, "!document.querySelector('.morrow-creation-shell') && document.querySelector('.morrow-creation-persistent')?.style.display==='none'", "未切出创作工作区");
+    await window.webContents.executeJavaScript("fetch('/api/morrow/audit-denied')");
+    await waitFor(window, "document.querySelector('.morrow-license-lock-overlay')", "切出创作后未锁定");
+    await window.webContents.executeJavaScript("void window.__morrowBeforeClose()");
+    await waitFor(window, "document.querySelector('.license-close-dialog')", "隐藏持久挂载的创作草稿退出也必须确认");
+    assert.equal(await window.webContents.executeJavaScript("document.querySelector('.morrow-creation-runtime').shadowRoot.querySelector('textarea')===window.__independentCreationDraft && window.__independentCreationDraft.value==='切出工作区后仍须保留的独立草稿'"), true, "切出后锁定不得丢创作草稿");
+    await window.webContents.executeJavaScript("document.querySelector('.license-close-dialog button:first-child').click()");
+    await waitFor(window, "window.__morrowCloseResults.at(-1)?.saved===false", "隐藏草稿取消退出未回传");
+    console.log("MorrowApp license lock integration passed: business 423, preserved editor, cancelled close, no unauthorized save, renewal without hydration and resumed sync");
+  } finally { window.destroy(); await server.close(); }
+}
+app.whenReady().then(run).then(()=>app.quit()).catch(error=>{console.error(error.stack||error);app.exit(1)});

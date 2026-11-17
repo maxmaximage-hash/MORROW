@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>MORROW chat privacy pixel regression</title>
+  </head>
+  <body>
+    <script type="module">
+      import { drawPrivacyEffect } from "../../src/modules/creation-studio/runtime/modules/shared/vendor/gravity-privacy-editor/1.2.0-rc.1/renderer.js";
+      import { mergeChatPrivacyRegions } from "../../src/modules/creation-studio/runtime/modules/simulator/chat/privacy-regions.js";
+
+      const WIDTH = 430;
+      const HEIGHT = 932;
+      const source = document.createElement("canvas");
+      source.width = WIDTH;
+      source.height = HEIGHT;
+      const sourceContext = source.getContext("2d", { willReadFrequently: true });
+      const sourcePixels = sourceContext.createImageData(WIDTH, HEIGHT);
+      for (let y = 0; y < HEIGHT; y += 1) {
+        for (let x = 0; x < WIDTH; x += 1) {
+          const offset = (y * WIDTH + x) * 4;
+          sourcePixels.data[offset] = (x * 17 + y * 3) % 256;
+          sourcePixels.data[offset + 1] = (x * 5 + y * 19) % 256;
+          sourcePixels.data[offset + 2] = (x * 11 + y * 7) % 256;
+          sourcePixels.data[offset + 3] = 255;
+        }
+      }
+      sourceContext.putImageData(sourcePixels, 0, 0);
+
+      const manualRegions = [{
+        id: "manual-selection",
+        kind: "manual",
+        rect: { x: 108, y: 330, width: 132, height: 72 },
+      }];
+      const smartRegions = [{
+        id: "smart-title",
+        kind: "title",
+        rect: { x: 126, y: 55, width: 178, height: 30 },
+      }, {
+        id: "smart-self-avatar",
+        kind: "self-avatar",
+        rect: { x: 362, y: 156, width: 44, height: 44 },
+      }, {
+        id: "smart-peer-avatar",
+        kind: "peer-avatar",
+        rect: { x: 24, y: 234, width: 44, height: 44 },
+      }];
+      const regions = mergeChatPrivacyRegions({ manualRegions, smartRegions });
+
+      function render(effectType) {
+        const canvas = document.createElement("canvas");
+        canvas.width = WIDTH;
+        canvas.height = HEIGHT;
+        const context = canvas.getContext("2d", { willReadFrequently: true });
+        for (const region of regions) {
+          drawPrivacyEffect(context, source, {
+            sourceRect: region.rect,
+            destinationRect: region.rect,
+            effectType,
+            intensity: 12,
+          });
+        }
+        return context.getImageData(0, 0, WIDTH, HEIGHT);
+      }
+
+      function regionStats(pixels, rect) {
+        let opaque = 0;
+        const colors = new Set();
+        for (let y = rect.y; y < rect.y + rect.height; y += 1) {
+          for (let x = rect.x; x < rect.x + rect.width; x += 1) {
+            const offset = (y * WIDTH + x) * 4;
+            if (pixels.data[offset + 3] > 0) opaque += 1;
+            colors.add(`${pixels.data[offset]},${pixels.data[offset + 1]},${pixels.data[offset + 2]},${pixels.data[offset + 3]}`);
+          }
+        }
+        return { opaque, uniqueColors: colors.size, area: rect.width * rect.height };
+      }
+
+      function equalPixels(left, right) {
+        if (left.data.length !== right.data.length) return false;
+        for (let index = 0; index < left.data.length; index += 1) {
+          if (left.data[index] !== right.data[index]) return false;
+        }
+        return true;
+      }
+
+      function changedPixels(left, right, rect) {
+        let changed = 0;
+        for (let y = rect.y; y < rect.y + rect.height; y += 1) {
+          for (let x = rect.x; x < rect.x + rect.width; x += 1) {
+            const offset = (y * WIDTH + x) * 4;
+            if (
+              left.data[offset] !== right.data[offset]
+              || left.data[offset + 1] !== right.data[offset + 1]
+              || left.data[offset + 2] !== right.data[offset + 2]
+            ) changed += 1;
+          }
+        }
+        return changed;
+      }
+
+      window.__privacyPixelResult = (async () => {
+        const original = sourceContext.getImageData(0, 0, WIDTH, HEIGHT);
+        const firstBlur = render("blur");
+        const pixelate = render("pixelate");
+        const secondBlur = render("blur");
+        return {
+          regionKinds: regions.map((region) => region.kind).sort(),
+          firstBlurMatchesSecond: equalPixels(firstBlur, secondBlur),
+          effectsDiffer: !equalPixels(firstBlur, pixelate),
+          regions: Object.fromEntries(regions.map((region) => [
+            region.kind,
+            {
+              blur: regionStats(firstBlur, region.rect),
+              pixelate: regionStats(pixelate, region.rect),
+              blurChangedFromSource: changedPixels(firstBlur, original, region.rect),
+              pixelateChangedFromSource: changedPixels(pixelate, original, region.rect),
+            },
+          ])),
+          outsideAlpha: pixelate.data[((900 * WIDTH) + 420) * 4 + 3],
+        };
+      })();
+    </script>
+  </body>
+</html>

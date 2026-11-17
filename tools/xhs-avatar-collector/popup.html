@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>小红书头像采集助手</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <strong>小红书头像采集</strong>
+        <span>任务可暂停恢复，只保存能明确识别男女的账号</span>
+      </header>
+      <button id="collect">采集当前页可见头像</button>
+      <button id="resume" class="secondary" hidden>已完成验证，继续采集</button>
+      <button id="cancel" class="text-action" hidden>停止当前任务</button>
+      <div id="progress" hidden>进度 0 / 0</div>
+      <p id="status">请先打开小红书发现页、搜索页或笔记流页面。</p>
+      <dl id="summary" hidden>
+        <div><dt>发现头像</dt><dd id="found">0</dd></div>
+        <div><dt>女生入库</dt><dd id="female">0</dd></div>
+        <div><dt>男生入库</dt><dd id="male">0</dd></div>
+        <div><dt>无法识别跳过</dt><dd id="unknown">0</dd></div>
+        <div><dt>重复跳过</dt><dd id="duplicate">0</dd></div>
+        <div><dt>失败</dt><dd id="failed">0</dd></div>
+      </dl>
+      <footer>入库位置：朋友圈项目库 / 人物库 / 女生头像、男生头像</footer>
+    </main>
+    <script src="popup.js"></script>
+  </body>
+</html>

@@ -1,0 +1,26 @@
+{
+  "name": "@gravity/privacy-editor",
+  "version": "1.0.1",
+  "private": true,
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./schema": "./schema.js",
+    "./renderer": "./renderer.js",
+    "./react": "./react.jsx",
+    "./styles": "./privacy-editor.css"
+  },
+  "files": [
+    "README.md",
+    "index.js",
+    "schema.js",
+    "renderer.js",
+    "react.jsx",
+    "privacy-editor.css"
+  ],
+  "peerDependencies": {
+    "@phosphor-icons/react": "^2.1.10",
+    "react": "^19.2.0"
+  }
+}

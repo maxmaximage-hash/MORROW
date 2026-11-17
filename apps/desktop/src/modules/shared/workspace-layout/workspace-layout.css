@@ -1,0 +1,53 @@
+.sortable-workspace {
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+}
+
+.sortable-workspace-module {
+  min-width: 0;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  overflow: hidden;
+  background: var(--workspace-module-background, #f5f4f0);
+}
+
+.sortable-workspace-module.is-dragging {
+  z-index: 35;
+  opacity: .92;
+  box-shadow: 0 16px 38px rgba(25, 25, 23, .2);
+}
+
+.sortable-workspace-drag-handle {
+  width: 28px;
+  height: 18px;
+  position: absolute;
+  z-index: 25;
+  top: 3px;
+  left: 50%;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: var(--workspace-drag-handle-color, #aaa69d);
+  background: var(--workspace-drag-handle-background, rgba(245, 244, 240, .82));
+  cursor: grab;
+  touch-action: none;
+  transform: translateX(-50%);
+}
+
+.sortable-workspace-drag-handle svg {
+  transform: rotate(90deg);
+}
+
+.sortable-workspace-drag-handle:hover {
+  border-color: var(--workspace-drag-handle-border-hover, #d7d4cd);
+  color: var(--workspace-drag-handle-color-hover, #5f5b53);
+  background: var(--workspace-drag-handle-background-hover, #fff);
+}
+
+.sortable-workspace-drag-handle:active {
+  cursor: grabbing;
+}

@@ -1,0 +1,23 @@
+{
+  "name": "@gravity/people-library",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./core": "./core.js",
+    "./styles": "./people-library.css"
+  },
+  "files": [
+    "README.md",
+    "core.js",
+    "index.js",
+    "PeopleLibrary.jsx",
+    "people-library.css"
+  ],
+  "peerDependencies": {
+    "@phosphor-icons/react": "^2.1.10",
+    "react": "^19.2.0"
+  }
+}

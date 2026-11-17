@@ -1,0 +1,27 @@
+{
+  "name": "@gravity/text-annotation",
+  "version": "1.0.0-rc.1",
+  "private": true,
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./schema": "./schema.js",
+    "./renderer": "./renderer.js",
+    "./react": "./react.jsx",
+    "./node": "./node.cjs",
+    "./styles": "./text-annotation.css"
+  },
+  "files": [
+    "README.md",
+    "index.js",
+    "schema.js",
+    "renderer.js",
+    "react.jsx",
+    "node.cjs",
+    "text-annotation.css"
+  ],
+  "peerDependencies": {
+    "react": "^19.2.0"
+  }
+}
