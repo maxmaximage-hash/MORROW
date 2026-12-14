@@ -5,12 +5,15 @@ import { fileURLToPath } from "node:url";
 
 const desktopRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (relativePath) => readFile(path.join(desktopRoot, relativePath), "utf8");
-const [shared, simulator, workbench, mainStyles, simulatorStyles] = await Promise.all([
+const [shared, simulator, workbench, mainStyles, simulatorStyles, styles, main, studio] = await Promise.all([
   read("src/modules/shared/moments-preview/index.jsx"),
   read("src/modules/creation-studio/runtime/App.jsx"),
   read("src/planner/PlannerDemo.jsx"),
   read("src/styles.css"),
   read("src/modules/creation-studio/runtime/styles.css"),
+  read("src/modules/shared/moments-preview/styles.css"),
+  read("src/main.jsx"),
+  read("src/modules/creation-studio/index.jsx"),
 ]);
 
 assert.match(shared, /export function MomentsPublishPreview\(/, "共享预览模块必须唯一导出可编辑发布页核心");
@@ -34,11 +37,21 @@ assert.match(workbench, /function plannerSnapshot\([\s\S]*posts: overridePosts \
 assert.match(workbench, /onDataChange\?\.\(plannerSnapshot\(\)/, "工作台变更必须通过统一保存快照写回 Library");
 assert.match(workbench, /function publishStagingPayload\([\s\S]*images: post\.images \|\| \[\]/, "发布与导出暂存必须读取同一份更新后 images");
 
-for (const [name, source] of [["正式主样式", mainStyles], ["模拟器样式", simulatorStyles]]) {
-  assert.match(source, /\.publish-sortable-image\.is-external-drop-target\s*\{[^}]*outline:\s*3px solid #07c160/s, `${name}必须显示绿色目标框`);
+assert.match(styles, /\.publish-sortable-image\.is-external-drop-target\s*\{[^}]*outline:\s*3px solid #07c160/s, "共享样式必须显示绿色目标框");
+for (const selector of [".publish-screen", ".timeline-screen", ".detail-screen", ".image-preview-overlay"]) {
+  assert.ok(styles.includes(`${selector} {`), `共享样式必须拥有${selector}`);
+  for (const [name, source] of [["正式主样式", mainStyles], ["模拟器样式", simulatorStyles]]) {
+    assert.equal(source.includes(`${selector} {`), false, `${name}不得保留${selector}副本`);
+  }
 }
+assert.match(shared, /import "\.\/styles\.css"/, "直接使用共享预览的夹具也必须获得正式样式");
+assert.match(main, /import "\.\/modules\/shared\/moments-preview\/styles\.css"/, "正式document必须加载共享样式");
+assert.match(studio, /import momentsPreviewStyles from "\.\.\/shared\/moments-preview\/styles\.css\?inline"/, "模拟器ShadowRoot必须加载同一份样式");
+assert.match(studio, /const creationStyles = \[[\s\S]*momentsPreviewStyles,/, "共享预览样式必须注入ShadowRoot");
+assert.match(shared, /const defaultSensors = useMomentsMediaSensors\(\)/, "预览与编辑区必须共享拖拽传感器默认值");
+assert.match(shared, /if \(onPickImages\) void onPickImages\(\)/, "共享预览必须保留宿主图片选择回调");
 
 console.log("发布工作台共享预览核心契约通过：");
 console.log("- 模拟器与工作台直接复用 MomentsPublishPreview，消费者无本地预览副本");
 console.log("- 第二格拖入 -> updatePost -> 编辑区/保存快照 -> 发布与导出输入为同一 images");
-console.log("- 两个正式样式入口都包含唯一目标格绿色选框");
+console.log("- document与ShadowRoot装入同一预览样式，目标格选框和全部预览分支只有一个定义");

@@ -2,6 +2,7 @@
 
 let sharpRuntime = null;
 let textFontRuntime = null;
+let privacyRasterRuntime = null;
 function sharp(input, options) {
   if (!sharpRuntime) sharpRuntime = require('sharp');
   return arguments.length ? sharpRuntime(input, options) : sharpRuntime;
@@ -38,32 +39,21 @@ function normalizePoints(points) {
   }));
 }
 
-function polygonSvg(points, width, height) {
-  const value = points.map((point) => `${Math.round(point.x)} ${Math.round(point.y)}`).join(' ');
-  return Buffer.from(`<svg width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg"><path d="M ${value} Z" fill="#fff"/></svg>`);
+function privacyMaskSvg(regions, width, height) {
+  // Separate opaque paths form one union. Overlapping regions must not apply
+  // a second blur or compound partially transparent edge pixels.
+  const seen = new Set();
+  const paths = regions.map((region) => {
+    const value = quadPixels(region.points, width, height).map((point) => `${point.x} ${point.y}`).join(' ');
+    if (seen.has(value)) return '';
+    seen.add(value);
+    return `<path d="M ${value} Z" fill="#fff" fill-rule="evenodd"/>`;
+  }).join('');
+  return Buffer.from(`<svg width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg">${paths}</svg>`);
 }
 
 function quadPixels(points, width, height) {
   return normalizePoints(points).map((point) => ({ x: point.x * width, y: point.y * height }));
-}
-
-function bounds(points) {
-  const xs = points.map((point) => point.x);
-  const ys = points.map((point) => point.y);
-  const left = Math.max(0, Math.floor(Math.min(...xs)));
-  const top = Math.max(0, Math.floor(Math.min(...ys)));
-  const right = Math.max(left + 1, Math.ceil(Math.max(...xs)));
-  const bottom = Math.max(top + 1, Math.ceil(Math.max(...ys)));
-  return { left, top, width: right - left, height: bottom - top };
-}
-
-function mosaicGrid(width, height, intensity) {
-  const strength = Math.max(2, Math.min(24, Math.round(Number(intensity) || 12)));
-  const block = Math.max(4, strength);
-  return {
-    width: Math.max(1, Math.ceil(width / block)),
-    height: Math.max(1, Math.ceil(height / block)),
-  };
 }
 
 function normalizedRegions(recipe) {
@@ -71,27 +61,22 @@ function normalizedRegions(recipe) {
   return privacy && privacy.enabled !== false && Array.isArray(privacy.regions) ? privacy.regions : [];
 }
 
-async function privacyPatch(base, region, effect, intensity, imageWidth, imageHeight) {
-  const points = quadPixels(region.points, imageWidth, imageHeight);
-  const box = bounds(points);
-  const source = sharp(base).extract({ left: box.left, top: box.top, width: box.width, height: box.height }).ensureAlpha();
-  let patch;
-  if (effect === 'pixelate') {
-    const grid = mosaicGrid(box.width, box.height, intensity);
-    const reduced = await source.png().resize({ width: grid.width, height: grid.height, kernel: sharp().kernel.cubic }).png().toBuffer();
-    patch = await sharp(reduced).resize({ width: box.width, height: box.height, kernel: sharp().kernel.nearest }).png().toBuffer();
-  } else if (Number(intensity) >= 22) {
-    patch = await source.resize({ width: 1, height: 1, kernel: sharp().kernel.cubic }).resize({ width: box.width, height: box.height, kernel: sharp().kernel.nearest }).png().toBuffer();
-  } else {
-    patch = await source.blur(Math.max(0.6, Number(intensity || 12) * 0.34)).png().toBuffer();
-  }
-  const localPoints = points.map((point) => ({ x: point.x - box.left, y: point.y - box.top }));
-  const mask = await sharp(await sharp(polygonSvg(localPoints, box.width, box.height)).png().toBuffer())
-    .resize({ width: box.width, height: box.height })
-    .png()
-    .toBuffer();
-  const masked = await sharp(patch).composite([{ input: mask, blend: 'dest-in' }]).png().toBuffer();
-  return { input: masked, left: box.left, top: box.top };
+async function privacyOverlay(source, regions, effect, intensity) {
+  if (!privacyRasterRuntime) privacyRasterRuntime = import('./privacy-raster.mjs');
+  const { createPrivacyRaster } = await privacyRasterRuntime;
+  // The browser and export share the same full-image effect pixels. Region
+  // dimensions only choose where that image is visible, never the strength.
+  const raster = createPrivacyRaster(source, { effect, intensity });
+  const effectBuffer = await sharp(Buffer.from(raster.data), {
+    raw: { width: raster.width, height: raster.height, channels: 4 },
+  }).resize({
+    width: source.width,
+    height: source.height,
+    kernel: effect === 'pixelate' ? sharp().kernel.nearest : sharp().kernel.cubic,
+  }).png().toBuffer();
+  const mask = await sharp(privacyMaskSvg(regions, source.width, source.height)).png().toBuffer();
+  const masked = await sharp(effectBuffer).composite([{ input: mask, blend: 'dest-in' }]).png().toBuffer();
+  return { input: masked, left: 0, top: 0 };
 }
 
 function escapeXml(value) {
@@ -186,15 +171,16 @@ async function textSvg(annotations, width, height) {
 
 async function renderMediaAnnotationBuffer(input, recipe = {}) {
   const normalized = recipe && typeof recipe === 'object' ? recipe : {};
-  const baseImage = sharp(input).rotate().ensureAlpha();
-  const metadata = await baseImage.metadata();
-  const width = Number(metadata.width || 1);
-  const height = Number(metadata.height || 1);
-  const baseBuffer = await baseImage.png().toBuffer();
+  // Resolve dimensions after EXIF rotation has actually run. metadata() on a
+  // pending rotate() still reports the encoded image's unrotated dimensions.
+  const { data, info } = await sharp(input).rotate().toColourspace('srgb').ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const { width, height } = info;
+  const baseBuffer = await sharp(data, { raw: { width, height, channels: 4 } }).png().toBuffer();
   const effect = normalized.privacy?.effect === 'pixelate' ? 'pixelate' : 'blur';
   const intensity = Number(normalized.privacy?.intensity || 12);
   const overlays = [];
-  for (const region of normalizedRegions(normalized)) overlays.push(await privacyPatch(baseBuffer, region, effect, intensity, width, height));
+  const regions = normalizedRegions(normalized);
+  if (regions.length) overlays.push(await privacyOverlay({ data, width, height }, regions, effect, intensity));
   const textLayer = normalized.textVisible !== false ? await textSvg(mappedTextAnnotations(normalized, width, height), width, height) : null;
   if (textLayer) overlays.push({ input: textLayer, left: 0, top: 0 });
   let output = sharp(baseBuffer);

@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { execFile, spawn } from "node:child_process";
 import fs from "node:fs/promises";
+import { createReadStream } from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -18,9 +19,18 @@ import {
 import {
   libraryMasterRef,
   libraryThumbnailRef,
+  libraryLiveVideoRef,
+  renderLibraryImagePreview,
+  detectEagleFileProvenance,
+  readLibraryAssetOriginal,
   resolveLibraryAssetPath,
+  resolveLibraryOriginalFile,
   storeLibraryImageBuffer,
 } from "../../shared/media/library-image-store.mjs";
+import { serveMediaFile } from "../../shared/media/serve-media.mjs";
+import { preflightMomentsDelivery, beginMomentsDelivery, appendMomentsDelivery, finishMomentsDelivery, abortMomentsDelivery, abortAllMomentsDeliveries } from "./moments-delivery.mjs";
+import { mergeConcurrentValue } from "../../shared/persistence/concurrent-merge.mjs";
+import { captionLibraryFileName, createCaptionLibraryStore } from "./caption-library.mjs";
 
 const execFileAsync = promisify(execFile);
 const require = createRequire(import.meta.url);
@@ -37,7 +47,7 @@ const legacyProjectShadowMaxBytes = Math.max(256 * 1024 * 1024, Number(process.e
 const legacyProjectInlineAssetThreshold = 16 * 1024 * 1024;
 const projectAssetDirectoryName = "素材";
 const projectCategoriesFileName = ".morrow-project-categories.json";
-const projectCategoriesSchemaVersion = 1;
+const projectCategoriesSchemaVersion = 2;
 const defaultProjectLibraryDirectory = path.join(creationDataRoot, "朋友圈");
 const defaultChatArchiveDirectory = path.join(creationDataRoot, "聊天记录");
 let projectLibraryDirectory = defaultProjectLibraryDirectory;
@@ -47,14 +57,18 @@ let legacyChatArchiveRoot = defaultChatArchiveDirectory;
 const legacyChatArchiveDirectory = path.join(creationDataRoot, "聊天记录存档");
 const downloadsDirectory = path.join(process.env.HOME || "/Users/max", "Downloads");
 const peopleAvatarDirectories = { female: "女生头像", male: "男生头像" };
-const imageExtensions = new Set([".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic", ".heif"]);
+const imageExtensions = new Set([".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif", ".heic", ".heif", ".livp", ".libp"]);
 let creationSettingsLoaded = false;
 let activeStructuredLibraryDirectory = "";
+let activeCaptionLibraryDirectory = "";
 const legacyProjectShadowSessions = new Map();
 const projectAssetSessions = new Map();
 const libraryAssetSessions = new Map();
 const projectSaveQueues = new Map();
+const canceledDeliveryBeginRequests = new Set();
 let projectCategoriesSaveQueue = Promise.resolve();
+const projectWriteLockTtlMs = 30 * 60 * 1000;
+const projectWriteLockWaitMs = 30 * 1000;
 
 function enqueueProjectSave(filePath, task) {
   const key = path.resolve(filePath);
@@ -64,6 +78,33 @@ function enqueueProjectSave(filePath, task) {
     if (projectSaveQueues.get(key) === next) projectSaveQueues.delete(key);
   }));
   return next;
+}
+
+async function withProjectWriteLock(filePath, task, { waitMs = projectWriteLockWaitMs, busyMessage = "项目正在由另一台电脑保存，请稍后重试" } = {}) {
+  const lockDirectory = `${path.resolve(filePath)}.morrow-save.lock`;
+  await fs.mkdir(path.dirname(lockDirectory), { recursive: true });
+  const deadline = Date.now() + waitMs;
+  while (true) {
+    try {
+      await fs.mkdir(lockDirectory);
+      await fs.writeFile(path.join(lockDirectory, "owner.json"), JSON.stringify({ pid: process.pid, at: new Date().toISOString() }), "utf8");
+      break;
+    } catch (error) {
+      if (error?.code !== "EEXIST") throw error;
+      const stat = await fs.stat(lockDirectory).catch(() => null);
+      if (stat && Date.now() - stat.mtimeMs > projectWriteLockTtlMs) {
+        await fs.rm(lockDirectory, { recursive: true, force: true });
+        continue;
+      }
+      if (Date.now() >= deadline) throw new Error(busyMessage);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
+  try {
+    return await task();
+  } finally {
+    await fs.rm(lockDirectory, { recursive: true, force: true }).catch(() => {});
+  }
 }
 
 async function projectFileFingerprint(filePath) {
@@ -120,6 +161,7 @@ async function ensureCreationSettingsLoaded() {
       const manifest = JSON.parse(await fs.readFile(path.join(activeDirectory, "manifest.json"), "utf8"));
       if (manifest.application === "MORROW" && manifest.format === "morrow-library") {
         activeStructuredLibraryDirectory = activeDirectory;
+        activeCaptionLibraryDirectory = activeDirectory;
         projectLibraryDirectory = path.join(activeDirectory, "records", "creation", "moments");
         chatArchiveDirectory = path.join(activeDirectory, "records", "creation", "chats");
         creationSettingsLoaded = true;
@@ -133,6 +175,7 @@ async function ensureCreationSettingsLoaded() {
     const legacyStat = await fs.stat(activeDirectory).catch(() => null);
     if (legacyStat?.isDirectory()) {
       activeStructuredLibraryDirectory = "";
+      activeCaptionLibraryDirectory = activeDirectory;
       projectLibraryDirectory = defaultProjectLibraryDirectory;
       chatArchiveDirectory = defaultChatArchiveDirectory;
       try {
@@ -151,6 +194,7 @@ async function ensureCreationSettingsLoaded() {
     }
   }
   activeStructuredLibraryDirectory = "";
+  activeCaptionLibraryDirectory = "";
   creationSettingsLoaded = true;
   throw new Error("当前顶层 Library 不可用：请在资源库管理中打开有效的 .library 或旧版 .morrow");
 }
@@ -211,7 +255,7 @@ function applyLocalApiCors(request, response) {
     response.setHeader("Access-Control-Allow-Origin", origin);
     response.setHeader("Vary", "Origin");
   }
-  response.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
+  response.setHeader("Access-Control-Allow-Methods", "GET,POST,PATCH,DELETE,OPTIONS");
   response.setHeader("Access-Control-Allow-Headers", "Content-Type");
 }
 
@@ -524,6 +568,11 @@ async function writeJsonAtomic(filePath, value) {
   await writeFileAtomic(filePath, JSON.stringify(value, null, 2));
 }
 
+function projectSnapshotWithoutRuntime(project) {
+  const { __morrowSaveGuard: _saveGuard, __morrowReadOnlySource: _readOnlySource, expectedHash: _expectedHash, baseProject: _baseProject, ...snapshot } = project || {};
+  return snapshot;
+}
+
 function projectCategoriesFilePath() {
   return path.join(activeStructuredLibraryDirectory || projectLibraryDirectory, projectCategoriesFileName);
 }
@@ -560,7 +609,16 @@ async function readProjectCategories() {
       projectOrder.push(id);
     }
   }
-  return { schemaVersion: projectCategoriesSchemaVersion, categories, assignments, projectOrder };
+  const pinnedProjectIds = [];
+  const seenPinnedProjectIds = new Set();
+  for (const projectId of Array.isArray(source?.pinnedProjectIds) ? source.pinnedProjectIds : []) {
+    const id = String(projectId || "").trim();
+    if (id && !seenPinnedProjectIds.has(id)) {
+      seenPinnedProjectIds.add(id);
+      pinnedProjectIds.push(id);
+    }
+  }
+  return { schemaVersion: projectCategoriesSchemaVersion, categories, assignments, projectOrder, pinnedProjectIds };
 }
 
 async function writeProjectCategories(store) {
@@ -569,6 +627,7 @@ async function writeProjectCategories(store) {
     categories: store.categories,
     assignments: store.assignments,
     projectOrder: store.projectOrder,
+    pinnedProjectIds: store.pinnedProjectIds,
     updatedAt: new Date().toISOString(),
   });
   return store;
@@ -660,6 +719,20 @@ async function reorderManagedProjects(projectId, beforeProjectId = "", categoryI
   });
 }
 
+async function pinManagedProject(projectId, pinned = true) {
+  if (typeof projectId !== "string" || !projectId.trim()) throw new Error("项目 ID 无效");
+  if (typeof pinned !== "boolean") throw new Error("项目置顶状态无效");
+  return enqueueProjectCategoriesWrite(async () => {
+    if (!await findProjectFile(projectId, "")) throw new Error("项目不存在或已被移除");
+    const store = await readProjectCategories();
+    const pinnedProjectIds = store.pinnedProjectIds.filter((id) => id !== projectId);
+    if (pinned) pinnedProjectIds.unshift(projectId);
+    store.pinnedProjectIds = pinnedProjectIds;
+    await writeProjectCategories(store);
+    return { projectId, pinned: Boolean(pinned), pinnedProjectIds: store.pinnedProjectIds, projectOrder: store.projectOrder };
+  });
+}
+
 function legacyShadowAssetPath(value) {
   const match = String(value || "").match(/^\/api\/morrow\/creation\/legacy-project-assets\/([a-f0-9]{32})\/([^/?#]+)$/);
   if (!match) return "";
@@ -688,6 +761,172 @@ function librarySessionAssetPath(value) {
   const relativePath = match[2] === "thumbnail" ? libraryThumbnailRef(match[3]) : libraryMasterRef(match[3]);
   return resolveLibraryAssetPath(session.directory, relativePath);
 }
+
+export async function resolveCreationLibraryMediaFile(source) {
+  await ensureCreationSettingsLoaded();
+  const originalSource = String(source || "").replace(/\/thumbnail\//, "/master/");
+  const filePath = librarySessionAssetPath(originalSource);
+  if (!filePath) throw new Error("图片预览会话已失效，请重新打开图片后再试");
+  return filePath;
+}
+
+async function resolveEagleOriginalFile(original, { shouldCancel } = {}) {
+  const sourcePath = path.resolve(String(original?.sourcePath || ""));
+  const detected = detectEagleFileProvenance(sourcePath);
+  const libraryIdentity = String(original?.libraryIdentity || detected?.libraryIdentity || "").trim();
+  const eagleItemId = String(original?.eagleItemId || detected?.eagleItemId || "").trim();
+  const candidates = [];
+  if (sourcePath && imageExtensions.has(path.extname(sourcePath).toLowerCase())) candidates.push(sourcePath);
+  if (libraryIdentity && eagleItemId) {
+    const infoDirectory = path.join(libraryIdentity, "images", `${eagleItemId}.info`);
+    const entries = await fs.readdir(infoDirectory, { withFileTypes: true }).catch(() => []);
+    const sourceName = String(original?.sourceName || detected?.sourceName || "").trim();
+    const imageEntries = entries
+      .filter((entry) => entry.isFile() && imageExtensions.has(path.extname(entry.name).toLowerCase()) && !/(?:[_-](?:thumbnail|thumb))\.[^.]+$/i.test(entry.name))
+      .sort((left, right) => (left.name === sourceName ? -1 : right.name === sourceName ? 1 : left.name.localeCompare(right.name)));
+    for (const entry of imageEntries) candidates.push(path.join(infoDirectory, entry.name));
+  }
+  const uniqueCandidates = [...new Set(candidates)];
+  for (const candidate of uniqueCandidates) {
+    if (shouldCancel?.()) throw new Error("交付输出已取消");
+    const stat = await fs.stat(candidate).catch(() => null);
+    if (stat?.isFile() && Number.isSafeInteger(original?.bytes) && stat.size === original.bytes) return candidate;
+  }
+  return "";
+}
+
+async function deliveryOriginalResolver({ cacheOriginals = false, shouldCancel, verifyContent = true } = {}) {
+  if (!usesStructuredLibrary()) throw new Error("请先打开保存原图的 MORROW 资源库");
+  const libraryDirectory = activeStructuredLibraryDirectory;
+  const libraryRealRoot = await fs.realpath(libraryDirectory);
+  const index = JSON.parse(await fs.readFile(path.join(libraryDirectory, "assets", "index.json"), "utf8").catch((error) => { if (error.code === "ENOENT") return '{"assets":{}}'; throw error; }));
+  // This cache is scoped to one inspection, never to a later refresh. Binding
+  // is still checked for every image before a shared file verification is used.
+  const verifiedOriginals = cacheOriginals ? new Map() : null;
+  return async (image) => {
+    // Never infer originality from a display/master URL: legacy masters were
+    // re-encoded. Only the immutable original reference survives this boundary.
+    const original = image?.original || (image?.profileAsset ? await readLibraryAssetOriginal(libraryDirectory, image) : null);
+    if (!original) throw new Error("此图片尚未关联可核验的原图，请重新关联原图");
+    const asset = index.assets?.[image.hash];
+    const recorded = asset?.originals || (asset?.original ? [asset.original] : []);
+    const recordedOriginal = recorded.find((item) => item.sha256 === original.sha256 && item.ref === original.ref && item.bytes === original.bytes && item.extension === original.extension);
+    if (!recordedOriginal) throw new Error("原图来源与此图片不匹配，请重新关联原图");
+    const verificationKey = JSON.stringify([recordedOriginal.ref, recordedOriginal.sha256, recordedOriginal.bytes, recordedOriginal.extension]);
+    let verification = verifiedOriginals?.get(verificationKey);
+    if (!verification) {
+      verification = (async () => {
+        // Eagle is the authoritative local source for a dragged image. Its
+        // .info id survives file renames and Eagle-folder moves, so delivery
+        // can stay local and avoid a NAS round-trip. Existing projects that
+        // have no resolvable Eagle source continue through the immutable
+        // MORROW Library archive as a backwards-compatible fallback.
+        const localSource = await resolveEagleOriginalFile(recordedOriginal, { shouldCancel });
+        if (localSource) {
+          if (verifyContent) {
+            const digest = crypto.createHash("sha256");
+            let bytes = 0;
+            for await (const chunk of createReadStream(localSource)) {
+              if (shouldCancel?.()) throw new Error("交付输出已取消");
+              bytes += chunk.length;
+              digest.update(chunk);
+            }
+            if (bytes !== recordedOriginal.bytes || digest.digest("hex") !== recordedOriginal.sha256) throw new Error("原图内容校验失败，请重新关联原图");
+          }
+          const fallbackFilePath = recordedOriginal.ref
+            ? resolveLibraryAssetPath(libraryDirectory, recordedOriginal.ref)
+            : "";
+          return { filePath: localSource, fallbackFilePath, external: true };
+        }
+        if (recordedOriginal.storage === "external") throw new Error("Eagle 原图当前不可用，请打开对应资源库后重新关联原图");
+        const filePath = await resolveLibraryOriginalFile(libraryDirectory, recordedOriginal, { shouldCancel, realRoot: libraryRealRoot, verifyContent });
+        return { filePath, external: false };
+      })().catch((error) => {
+        if (error.code === "ENOENT") throw new Error("已归档的原图文件缺失，请重新关联原图");
+        throw error;
+      });
+      verifiedOriginals?.set(verificationKey, verification);
+    }
+    const resolved = await verification;
+    return {
+      ...recordedOriginal,
+      filePath: resolved.filePath,
+      ...(resolved.fallbackFilePath ? { fallbackFilePath: resolved.fallbackFilePath } : {}),
+      external: resolved.external,
+      // resolveLibraryOriginalFile has already verified this exact file. The
+      // strict inspection can safely reuse the fingerprint instead of reading
+      // and hashing the same source a second time. Delivery itself verifies
+      // the copied local target once, so it can skip a duplicate source scan.
+      verifiedFingerprint: verifyContent ? { sha256: recordedOriginal.sha256, bytes: recordedOriginal.bytes } : undefined,
+    };
+  };
+}
+
+export async function inspectCreationOriginals({ images } = {}) {
+  if (!Array.isArray(images) || images.length > 4096) throw new Error("原图检查列表无效或超过 4096 张限制");
+  const keys = new Set();
+  for (const entry of images) {
+    if (!entry || typeof entry.key !== "string" || !entry.key || entry.key.length > 4096 || keys.has(entry.key)
+      || !entry.image || typeof entry.image !== "object" || Array.isArray(entry.image)) throw new Error("原图检查图片身份不完整");
+    keys.add(entry.key);
+  }
+  if (!images.length) return { results: [] };
+  await ensureCreationSettingsLoaded();
+  if (!usesStructuredLibrary()) {
+    return { results: images.map(({ key }) => ({ key, status: "missing", message: "此图片尚未关联可核验的原图，请重新关联原图" })) };
+  }
+  const resolveOriginal = await deliveryOriginalResolver({ cacheOriginals: true, verifyContent: true });
+  const results = [];
+  for (const { key, image } of images) {
+    try {
+      await resolveOriginal(image);
+      results.push({ key, status: "linked" });
+    } catch (error) {
+      results.push({ key, status: "missing", message: error?.message || "原图无法读取，请重新关联原图" });
+    }
+  }
+  return { results };
+}
+
+export async function resolveCreationOriginal(image) {
+  await ensureCreationSettingsLoaded();
+  return (await deliveryOriginalResolver({ verifyContent: true }))(image);
+}
+
+export async function preflightCreationDelivery(project) {
+  await ensureCreationSettingsLoaded();
+  validateProjectSnapshot(project);
+  const result = await preflightMomentsDelivery(project, await deliveryOriginalResolver({ cacheOriginals: true, verifyContent: true }), { verifySourceContent: true });
+  return { ok: result.ok, issues: result.issues, groupCount: result.plan.groups.length, imageCount: result.originals.length };
+}
+
+export function cancelCreationDeliveryBegin(requestId) {
+  const token = String(requestId || "").trim();
+  if (token) canceledDeliveryBeginRequests.add(token);
+  return { canceled: true };
+}
+
+export async function beginCreationDelivery({ project, destination, requestId, selectedFolders }) {
+  await ensureCreationSettingsLoaded();
+  validateProjectSnapshot(project);
+  const token = String(requestId || "").trim();
+  const shouldCancel = () => Boolean(token && canceledDeliveryBeginRequests.has(token));
+  try {
+    if (shouldCancel()) throw new Error("交付输出已取消");
+    return beginMomentsDelivery({
+      project,
+      destination,
+      selectedFolders,
+      resolveOriginal: await deliveryOriginalResolver({ cacheOriginals: true, shouldCancel, verifyContent: false }),
+      shouldCancel,
+      verifySourceContent: false,
+    });
+  } finally {
+    if (token) canceledDeliveryBeginRequests.delete(token);
+  }
+}
+
+export { appendMomentsDelivery as appendCreationDelivery, finishMomentsDelivery as finishCreationDelivery, abortMomentsDelivery as abortCreationDelivery, abortAllMomentsDeliveries as abortAllCreationDeliveries };
 
 async function resolveProjectImageSource(value) {
   const source = String(value || "");
@@ -765,18 +1004,24 @@ async function preserveLegacyProjectBackup(sourcePath) {
   return backupPath;
 }
 
-async function listProjectJsonFiles() {
+async function listProjectJsonFiles(rootDirectory = projectLibraryDirectory) {
   const files = [];
   async function visit(directory) {
     const entries = await fs.readdir(directory, { withFileTypes: true });
+    const childDirectories = [];
     for (const entry of entries) {
-      if (entry.name === "人物库" || entry.name === "导出图片" || entry.name === projectAssetDirectoryName || entry.name === projectCategoriesFileName) continue;
+      if (entry.name.endsWith(".morrow-save.lock") || entry.name === "人物库" || entry.name === "导出图片" || entry.name === projectAssetDirectoryName || entry.name === projectCategoriesFileName || entry.name === captionLibraryFileName) continue;
       const entryPath = path.join(directory, entry.name);
-      if (entry.isDirectory()) await visit(entryPath);
+      if (entry.isDirectory()) childDirectories.push(entryPath);
       else if (entry.isFile() && entry.name.endsWith(".json") && !entry.name.includes(".legacy-inline-")) files.push(entryPath);
     }
+    // A Library may live on SMB/NAS. Walking project folders one by one makes
+    // Finder metadata latency add up to minutes and leaves the modal stuck at
+    // “正在读取项目…”. Read sibling project folders concurrently; summaries
+    // are already read concurrently below and damaged records remain isolated.
+    await Promise.all(childDirectories.map((childDirectory) => visit(childDirectory)));
   }
-  await visit(projectLibraryDirectory);
+  await visit(rootDirectory);
   return files;
 }
 
@@ -985,6 +1230,7 @@ async function deleteManagedProject(projectId, preferredPath) {
     const store = await readProjectCategories();
     delete store.assignments[projectId];
     store.projectOrder = store.projectOrder.filter((id) => id !== projectId);
+    store.pinnedProjectIds = store.pinnedProjectIds.filter((id) => id !== projectId);
     await writeProjectCategories(store);
   });
   return { projectId, filePath: resolvedSource, recyclePath, projectName: project.projectName || projectId };
@@ -1126,6 +1372,7 @@ async function listPeopleAvatarFiles(gender) {
 
 async function imageFileToDataUrl(filePath) {
   const buffer = await fs.readFile(filePath);
+  if (/\.(livp|libp)$/i.test(filePath)) return `data:image/jpeg;base64,${(await renderLibraryImagePreview(buffer, "avatar")).toString("base64")}`;
   return `data:${imageMimeType(filePath)};base64,${buffer.toString("base64")}`;
 }
 
@@ -1364,7 +1611,11 @@ async function existingPlannerImagePath(source = "") {
 }
 
 async function readPlannerImageSource(source = "") {
-  const value = String(source || "").trim();
+  if (source?.livePhoto) {
+    const original = await resolveCreationOriginal(source);
+    return { buffer: await fs.readFile(original.filePath), extension: original.extension };
+  }
+  const value = String(typeof source === "object" ? source?.src || source?.thumbSrc || "" : source || "").trim();
   const dataMatch = value.match(/^data:image\/[a-zA-Z0-9.+-]+;base64,(.+)$/s);
   if (dataMatch) {
     return { buffer: Buffer.from(dataMatch[1], "base64"), extension: imageExtensionFromDataUrl(value) };
@@ -1388,7 +1639,7 @@ async function readPlannerImageSource(source = "") {
 async function removePlannerNumberedImages(directory) {
   const entries = await fs.readdir(directory, { withFileTypes: true }).catch(() => []);
   await Promise.all(entries
-    .filter((entry) => entry.isFile() && /^\d{2}\.(?:jpe?g|png|webp|gif|heic|heif)$/i.test(entry.name))
+    .filter((entry) => entry.isFile() && /^\d{2}\.(?:jpe?g|png|webp|gif|heic|heif|livp|libp)$/i.test(entry.name))
     .map((entry) => fs.rm(path.join(directory, entry.name), { force: true })));
 }
 
@@ -1761,7 +2012,32 @@ async function handleMomentsApi(request, response) {
     return;
   }
   await ensureCreationSettingsLoaded();
+  const captionDirectory = activeCaptionLibraryDirectory;
+  const captionProjectsDirectory = projectLibraryDirectory;
   await fs.mkdir(projectLibraryDirectory, { recursive: true });
+  if (pathname === "/api/morrow/creation/caption-library" || pathname.startsWith("/api/morrow/creation/caption-library/")) {
+    // Capture the active paths before awaiting so a simultaneous Library switch
+    // cannot seed or write captions into another Library midway through a call.
+    const captions = createCaptionLibraryStore({
+      directory: captionDirectory,
+      listProjectFiles: () => listProjectJsonFiles(captionProjectsDirectory),
+      withLock: (filePath, task) => withProjectWriteLock(filePath, task, { waitMs: 5000, busyMessage: "文案库正在更新或首次汇总，请稍后重试" }),
+      writeJsonAtomic,
+    });
+    const id = pathname.slice("/api/morrow/creation/caption-library/".length);
+    const categoryId = id.startsWith("categories/") ? id.slice("categories/".length) : "";
+    const usageId = id.endsWith("/usage") ? id.slice(0, -"/usage".length) : "";
+    if (usageId && !usageId.includes("/") && request.method === "POST") sendJson(response, 200, await captions.recordUsage(usageId, await readJsonRequest(request)));
+    else if (id === "categories" && request.method === "POST") sendJson(response, 200, await captions.addCategory(await readJsonRequest(request)));
+    else if (categoryId && !categoryId.includes("/") && request.method === "PATCH") sendJson(response, 200, await captions.editCategory(categoryId, await readJsonRequest(request)));
+    else if (categoryId && !categoryId.includes("/") && request.method === "DELETE") sendJson(response, 200, await captions.removeCategory(categoryId, await readJsonRequest(request)));
+    else if (pathname === "/api/morrow/creation/caption-library" && request.method === "GET") sendJson(response, 200, await captions.list());
+    else if (pathname === "/api/morrow/creation/caption-library" && request.method === "POST") sendJson(response, 200, await captions.add(await readJsonRequest(request)));
+    else if (id && !id.includes("/") && request.method === "PATCH") sendJson(response, 200, await captions.edit(id, await readJsonRequest(request)));
+    else if (id && !id.includes("/") && request.method === "DELETE") sendJson(response, 200, await captions.remove(id, await readJsonRequest(request)));
+    else sendJson(response, 405, { error: "文案库请求方式无效" });
+    return;
+  }
   if (request.method === "GET" && pathname === "/api/morrow/creation/settings") {
     sendJson(response, 200, { projectDirectory: projectLibraryDirectory, exportDirectory: projectExportDirectory("未命名项目") });
     return;
@@ -1778,14 +2054,18 @@ async function handleMomentsApi(request, response) {
         const project = await readProjectSummary(filePath);
         if (!project.projectId) return null;
         const categoryId = categoryStore.assignments[project.projectId] || "";
-        return { ...project, categoryId, categoryName: categoryNames.get(categoryId) || "", ...await legacyProjectReadStatus(filePath), filePath };
+        return { ...project, categoryId, categoryName: categoryNames.get(categoryId) || "", pinned: categoryStore.pinnedProjectIds.includes(project.projectId), ...await legacyProjectReadStatus(filePath), filePath };
       } catch {
         // Ignore damaged files so the rest of the library remains usable.
         return null;
       }
     }))).filter(Boolean);
     const orderIndex = new Map(categoryStore.projectOrder.map((projectId, index) => [projectId, index]));
+    const pinnedIndex = new Map(categoryStore.pinnedProjectIds.map((projectId, index) => [projectId, index]));
     sendJson(response, 200, projects.sort((a, b) => {
+      const aPinned = pinnedIndex.get(a.projectId) ?? Number.MAX_SAFE_INTEGER;
+      const bPinned = pinnedIndex.get(b.projectId) ?? Number.MAX_SAFE_INTEGER;
+      if (aPinned !== bPinned) return aPinned - bPinned;
       const aIndex = orderIndex.has(a.projectId) ? orderIndex.get(a.projectId) : Number.MAX_SAFE_INTEGER;
       const bIndex = orderIndex.has(b.projectId) ? orderIndex.get(b.projectId) : Number.MAX_SAFE_INTEGER;
       return aIndex !== bIndex ? aIndex - bIndex : String(b.updatedAt).localeCompare(String(a.updatedAt));
@@ -1794,7 +2074,7 @@ async function handleMomentsApi(request, response) {
   }
   if (request.method === "GET" && pathname === "/api/morrow/creation/project-categories") {
     const store = await readProjectCategories();
-    sendJson(response, 200, { categories: store.categories, assignments: store.assignments, projectOrder: store.projectOrder });
+    sendJson(response, 200, { categories: store.categories, assignments: store.assignments, projectOrder: store.projectOrder, pinnedProjectIds: store.pinnedProjectIds });
     return;
   }
   if (request.method === "POST" && ["/api/morrow/creation/project-category-create", "/api/morrow/creation/project-categories-create"].includes(pathname)) {
@@ -1820,6 +2100,11 @@ async function handleMomentsApi(request, response) {
   if (request.method === "POST" && pathname === "/api/morrow/creation/project-reorder") {
     const { projectId, beforeProjectId, categoryId } = await readJsonRequest(request);
     sendJson(response, 200, await reorderManagedProjects(projectId, beforeProjectId, categoryId));
+    return;
+  }
+  if (request.method === "POST" && pathname === "/api/morrow/creation/project-pin") {
+    const { projectId, pinned } = await readJsonRequest(request);
+    sendJson(response, 200, await pinManagedProject(projectId, pinned));
     return;
   }
   if (request.method === "POST" && pathname === "/api/morrow/creation/open-project") {
@@ -1915,10 +2200,14 @@ async function handleMomentsApi(request, response) {
   if (request.method === "GET" && pathname.startsWith("/api/morrow/creation/library-assets/")) {
     const [, , , , , sessionId, variant, hash] = pathname.split("/");
     const session = libraryAssetSessions.get(sessionId);
-    if (!session || !/^(master|thumbnail)$/.test(String(variant || "")) || !/^[a-f0-9]{64}$/.test(String(hash || ""))) {
+    if (!session || !/^(master|thumbnail|live)$/.test(String(variant || "")) || !/^[a-f0-9]{64}$/.test(String(hash || ""))) {
       return sendJson(response, 404, { error: "Library 图片会话已失效，请重新打开项目" });
     }
     try {
+      if (variant === "live") {
+        await serveMediaFile(request, response, resolveLibraryAssetPath(session.directory, libraryLiveVideoRef(hash)), "video/mp4");
+        return;
+      }
       const relativePath = variant === "thumbnail" ? libraryThumbnailRef(hash) : libraryMasterRef(hash);
       const image = await fs.readFile(resolveLibraryAssetPath(session.directory, relativePath));
       response.statusCode = 200;
@@ -1930,26 +2219,52 @@ async function handleMomentsApi(request, response) {
     }
     return;
   }
-  if (request.method === "POST" && pathname === "/api/morrow/creation/import-project-images") {
-    const { filePaths = [] } = await readJsonRequest(request);
+  if (request.method === "POST" && (pathname === "/api/morrow/creation/import-project-images" || pathname === "/api/morrow/creation/import-project-image-data")) {
+    const payload = await readJsonRequest(request);
     if (!usesStructuredLibrary()) return sendJson(response, 409, { error: "请先在资源库管理中打开顶层 .library" });
+    const fromFiles = pathname.endsWith("import-project-images");
+    const candidates = fromFiles ? payload.filePaths : payload.files;
+    if (!Array.isArray(candidates) || !candidates.length || candidates.length > 9) throw new Error("每次请选择 1 至 9 张原图");
     const sessionId = registerLibraryAssetSession();
     const images = [];
-    for (const candidate of Array.isArray(filePaths) ? filePaths : []) {
-      const filePath = path.resolve(String(candidate || ""));
-      const stat = await fs.stat(filePath).catch(() => null);
-      if (!stat?.isFile() || !isImageFile(filePath)) throw new Error("选择的文件不是可读取图片");
+    for (const candidate of candidates) {
+      let sourcePath = "";
+      let name;
+      let buffer;
+      if (fromFiles) {
+        sourcePath = path.resolve(String(candidate || ""));
+        const stat = await fs.stat(sourcePath).catch(() => null);
+        if (!stat?.isFile() || !isImageFile(sourcePath)) throw new Error("选择的文件不是可读取图片");
+        buffer = await fs.readFile(sourcePath);
+        name = path.basename(sourcePath);
+      } else {
+        name = path.basename(String(candidate?.name || ""));
+        const match = String(candidate?.dataUrl || "").match(/\.(livp|libp)$/i.test(name)
+          ? /^data:(?:[a-zA-Z0-9.+-]+\/[a-zA-Z0-9.+-]+)?;base64,([a-zA-Z0-9+/=\s]+)$/
+          : /^data:image\/[a-zA-Z0-9.+-]+;base64,([a-zA-Z0-9+/=\s]+)$/);
+        if (!isImageFile(name) || !match) throw new Error("上传内容必须是原始图片文件");
+        buffer = Buffer.from(match[1], "base64");
+      }
+      const eagleProvenance = detectEagleFileProvenance(sourcePath);
       const asset = await storeLibraryImageBuffer({
         libraryDirectory: activeStructuredLibraryDirectory,
-        buffer: await fs.readFile(filePath),
+        buffer,
         kind: "content",
-        provenance: { sourceId: "morrow.desktop.file-picker.v1", fingerprint: crypto.createHash("sha256").update(await fs.readFile(filePath)).digest("hex") },
+        // Eagle remains the authoritative local source for a dragged item.
+        // Keep its immutable item identity in the project/index and avoid
+        // uploading another full original into the NAS Library. Non-Eagle
+        // imports retain the historical MORROW archive for offline fallback.
+        preserveOriginal: !eagleProvenance,
+        originalDescriptor: eagleProvenance ? { storage: "external", ...eagleProvenance } : null,
+        provenance: { sourceId: fromFiles ? "morrow.desktop.file-picker.v1" : "morrow.browser.file-import.v1", ...eagleProvenance, sourcePath, sourceName: name, fingerprint: crypto.createHash("sha256").update(buffer).digest("hex") },
       });
       images.push({
         id: crypto.randomUUID(),
         assetId: asset.assetId,
         hash: asset.hash,
-        name: path.basename(filePath),
+        original: asset.original,
+        ...(asset.livePhoto ? { mediaType: "live-photo", livePhoto: { ...asset.livePhoto, video: { ...asset.livePhoto.video, src: libraryAssetUrl(sessionId, asset.livePhoto.video.hash, "live") } } } : {}),
+        name,
         src: libraryAssetUrl(sessionId, asset.hash, "master"),
         thumbSrc: libraryAssetUrl(sessionId, asset.hash, "thumbnail"),
         thumbVersion: 3,
@@ -1967,7 +2282,7 @@ async function handleMomentsApi(request, response) {
     return;
   }
   if (request.method === "POST" && pathname === "/api/morrow/creation/save-project") {
-    const { project, filePath: preferredPath, expectedHash, confirmRelocate = false } = await readJsonRequest(request);
+    const { project, baseProject = null, filePath: preferredPath, expectedHash, confirmRelocate = false } = await readJsonRequest(request);
     try { validateProjectSnapshot(project); } catch (error) { return sendJson(response, 409, { error: error.message, code: "PROJECT_SNAPSHOT_INVALID" }); }
     let existingPath = await findProjectFile(project.projectId, preferredPath);
     const personName = safeProjectName(project.projectName || project.profile?.nickname);
@@ -1976,7 +2291,7 @@ async function handleMomentsApi(request, response) {
     let saveExpectedHash = String(expectedHash || "");
     let autoRelocated = false;
     if (existingPath && !saveExpectedHash) return sendJson(response, 409, { error: "项目版本信息缺失，请重新打开后保存", code: "PROJECT_REVISION_REQUIRED" });
-    if (existingPath) {
+    if (existingPath && !baseProject) {
       const current = await projectFileFingerprint(existingPath);
       if (current.expectedHash !== saveExpectedHash) return sendJson(response, 409, { error: "项目已被其他操作修改，请重新打开后再保存", code: "PROJECT_REVISION_CONFLICT", currentHash: current.expectedHash });
     }
@@ -1995,19 +2310,31 @@ async function handleMomentsApi(request, response) {
       autoRelocated = true;
     }
     await fs.mkdir(projectDirectory, { recursive: true });
-    if (existingPath) {
-      const current = await projectFileFingerprint(existingPath);
-      if (current.expectedHash !== saveExpectedHash) return sendJson(response, 409, { error: "项目已被其他操作修改，请重新打开后再保存", code: "PROJECT_REVISION_CONFLICT", currentHash: current.expectedHash });
-    } else if (await fs.access(filePath).then(() => true).catch(() => false)) {
+    if (!existingPath && await fs.access(filePath).then(() => true).catch(() => false)) {
       return sendJson(response, 409, { error: "目标项目已存在，拒绝覆盖", code: "PROJECT_OVERWRITE_REQUIRES_CONFIRMATION" });
     }
     if (existingPath && path.resolve(existingPath) !== path.resolve(filePath) && !confirmRelocate) {
       return sendJson(response, 409, { error: "项目路径变化需要显式确认，未删除原文件", code: "PROJECT_RELOCATE_REQUIRES_CONFIRMATION" });
     }
-    const result = await enqueueProjectSave(filePath, async () => {
-      const saveInput = { ...project };
-      delete saveInput.expectedHash;
-      delete saveInput.__morrowSaveGuard;
+    const result = await enqueueProjectSave(filePath, () => withProjectWriteLock(filePath, async () => {
+      let saveInput = projectSnapshotWithoutRuntime(project);
+      let merged = false;
+      if (existingPath) {
+        const current = await projectFileFingerprint(existingPath);
+        if (current.expectedHash !== saveExpectedHash) {
+          if (!baseProject || baseProject.projectId !== project.projectId) {
+            return { conflict: true, currentHash: current.expectedHash };
+          }
+          const currentProject = await loadProjectForDesktop(existingPath);
+          saveInput = mergeConcurrentValue(
+            projectSnapshotWithoutRuntime(baseProject),
+            projectSnapshotWithoutRuntime(currentProject),
+            saveInput,
+          );
+          merged = true;
+        }
+      }
+      try { validateProjectSnapshot(saveInput); } catch (error) { throw Object.assign(error, { code: "PROJECT_SNAPSHOT_INVALID" }); }
       const { project: canonicalProject } = await persistMomentsProjectAssets(saveInput, {
         libraryDirectory: activeStructuredLibraryDirectory,
         resolveSource: resolveProjectImageSource,
@@ -2020,9 +2347,11 @@ async function handleMomentsApi(request, response) {
         projectId: project.projectId,
         at: savedProject.updatedAt,
         revision: fingerprint.expectedHash,
+        merged,
       });
-      return { savedProject, fingerprint };
-    });
+      return { savedProject, fingerprint, merged };
+    }));
+    if (result?.conflict) return sendJson(response, 409, { error: "项目已被其他操作修改，请重新打开后再保存", code: "PROJECT_REVISION_CONFLICT", currentHash: result.currentHash });
     // Re-read the canonical file before acknowledging success. This catches
     // persistence/asset normalization regressions and gives the renderer the
     // exact snapshot that a subsequent project switch will load.
@@ -2032,6 +2361,7 @@ async function handleMomentsApi(request, response) {
       updatedAt: result.savedProject.updatedAt,
       filePath,
       autoRelocated,
+      merged: Boolean(result.merged),
       project: persistedProject,
       saveGuard: { ...result.fingerprint, path: filePath },
     });
@@ -2190,7 +2520,7 @@ export function createCreationApiMiddleware() {
       }
       next();
     } catch (error) {
-      sendJson(response, 500, { error: error.message || "MORROW 创作服务失败" });
+      sendJson(response, Number.isInteger(error.statusCode) && error.statusCode >= 400 && error.statusCode <= 599 ? error.statusCode : 500, { error: error.message || "MORROW 创作服务失败" });
     }
   };
 }
@@ -2231,7 +2561,7 @@ export async function listCreationProjectCategories() {
   await ensureCreationSettingsLoaded();
   await fs.mkdir(projectLibraryDirectory, { recursive: true });
   const store = await readProjectCategories();
-  return { categories: store.categories, assignments: store.assignments, projectOrder: store.projectOrder };
+  return { categories: store.categories, assignments: store.assignments, projectOrder: store.projectOrder, pinnedProjectIds: store.pinnedProjectIds };
 }
 
 export async function createCreationProjectCategory(name) {
@@ -2264,6 +2594,12 @@ export async function reorderCreationProjects(projectId, beforeProjectId = "", c
   return reorderManagedProjects(projectId, beforeProjectId, categoryId);
 }
 
+export async function pinCreationProject(projectId, pinned = true) {
+  await ensureCreationSettingsLoaded();
+  await fs.mkdir(projectLibraryDirectory, { recursive: true });
+  return pinManagedProject(projectId, pinned);
+}
+
 export async function importCreationPeopleAvatarPaths(gender, sourcePaths = []) {
   await ensureCreationSettingsLoaded();
   if (!peopleAvatarDirectories[gender]) throw new Error("Invalid gender");
@@ -2272,6 +2608,12 @@ export async function importCreationPeopleAvatarPaths(gender, sourcePaths = []) 
   for (const sourcePath of sourcePaths.filter(Boolean)) {
     if (!isImageFile(sourcePath)) continue;
     const targetPath = await nextAvailablePath(targetDirectory, path.basename(sourcePath));
+    if (/\.(livp|libp)$/i.test(sourcePath)) {
+      const buffer = await fs.readFile(sourcePath);
+      await renderLibraryImagePreview(buffer, "avatar");
+      await fs.writeFile(targetPath, buffer, { flag: "wx" });
+      continue;
+    }
     try {
       await fs.rename(sourcePath, targetPath);
     } catch (error) {

@@ -20,7 +20,7 @@ const required = [
   [runtime, "current.id || savedDraftId", "reread reconciles a new draft"],
   [runtime, "result?.project ? migrateProject(result.project)", "renderer adopts the persisted reread"],
   [runtime, "!result?.project || !String(result.filePath || \"\").trim()", "renderer rejects missing reread project or path"],
-  [runtime, "report(`保存失败：${error?.message || \"项目保存失败，请重试\"}`, true)", "renderer surfaces the actual save error"],
+  [runtime, "projectSaveErrorRef.current = error?.message || \"项目保存失败，请重试\"", "renderer surfaces the actual save error"],
   [bridge, "payload.project?.expectedHash", "desktop bridge CAS forwarding"],
   [host, "const persistedProject = await loadProjectForDesktop(filePath)", "host rereads after atomic save"],
 ];

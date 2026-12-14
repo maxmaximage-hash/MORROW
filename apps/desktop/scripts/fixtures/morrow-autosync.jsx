@@ -75,6 +75,11 @@ window.fetch = async (input, options = {}) => {
     }
     window.__morrowHost.revision += 1;
     window.__morrowHost.state = clone(payload.state);
+    // Normal Host replies add persistence metadata and consume these transient
+    // planner fields. They must not remount the editor after every save.
+    window.__morrowHost.state.savedAt = new Date().toISOString();
+    delete window.__morrowHost.state.planner.purgeMediaFiles;
+    delete window.__morrowHost.state.planner.smartFolders;
     return jsonResponse({ directory: "/fixture/MORROW.library", sessionId: "fixture-session", revision: window.__morrowHost.revision, state: clone(window.__morrowHost.state) });
   }
   if (url === "/api/system-status") return jsonResponse({ battery: 80, online: true, wifiConnected: true, signalBars: 4 });

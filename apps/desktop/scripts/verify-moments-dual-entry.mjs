@@ -9,6 +9,8 @@ const sources = {
   workbench: "src/planner/PlannerDemo.jsx",
   editor: "src/modules/shared/moments-editor/index.jsx",
   preview: "src/modules/shared/moments-preview/index.jsx",
+  contentEditor: "src/modules/shared/moments-workspace/editor.jsx",
+  viewer: "src/modules/shared/moments-workspace/viewer.jsx",
 };
 
 const content = Object.fromEntries(await Promise.all(
@@ -23,19 +25,24 @@ function expectSharedConsumer(name, sharedPath, symbols) {
   }
 }
 
-const editorSymbols = [
+const fieldSymbols = [
   "MomentsTextField",
   "MomentsFancyTextTool",
   "MomentsLocationField",
   "MomentsSelectField",
   "MOMENTS_VISIBILITY_OPTIONS",
   "reorderMomentsImages",
-  "replaceMomentsImage",
 ];
-const previewSymbols = ["MomentsTimelinePreview", "MomentsPublishPreview", "PhoneDeviceFrame"];
+const previewSymbols = ["MomentsTimelinePreview", "MomentsPublishPreview", "MomentsDetailPreview", "PhoneDeviceFrame"];
 
-expectSharedConsumer("simulator", "moments-editor/index.jsx", editorSymbols);
-expectSharedConsumer("workbench", "moments-editor/index.jsx", editorSymbols);
+expectSharedConsumer("contentEditor", "moments-editor/index.jsx", fieldSymbols);
+for (const host of ["simulator", "workbench"]) {
+  expectSharedConsumer(host, "moments-workspace/editor.jsx", ["MomentsContentEditor", "useMomentsMediaSensors"]);
+  expectSharedConsumer(host, "moments-workspace/viewer.jsx", ["useMomentsImageViewer"]);
+  assert.match(content[host], /<MomentsContentEditor\b/, `${host} must render the complete content editor`);
+  assert.match(content[host], /imageViewer\.element/, `${host} must render the shared gallery session`);
+  assert.doesNotMatch(content[host], /function ImagePreviewModal\(|<ImageLightbox\b/, `${host} must not rebuild the gallery session`);
+}
 expectSharedConsumer("simulator", "moments-preview/index.jsx", previewSymbols);
 expectSharedConsumer("workbench", "moments-preview/index.jsx", previewSymbols);
 assert.match(content.simulator, /MomentsDetailPreview/, "simulator must retain published detail preview from shared core");
@@ -53,6 +60,5 @@ for (const [name, source] of Object.entries(content)) {
 }
 
 console.log("朋友圈双入口共享契约通过：");
-console.log("模拟器 -> shared.moments-editor -> 配文/花体字/图片排序替换/位置/可见范围");
-console.log("发布工作台 -> shared.moments-editor -> 配文/花体字/图片排序替换/位置/可见范围 + 日期/时段/类型/标签/状态");
-console.log("模拟器、发布工作台 -> shared.moments-preview -> 同一发布页/时间线预览核心");
+console.log("模拟器、发布工作台 -> MomentsContentEditor -> 同一完整正文/工具/图片/元数据界面，业务通过slot与适配器扩展");
+console.log("模拟器、发布工作台 -> moments-preview + useMomentsImageViewer -> 同一发布页/时间线/详情/大图会话");

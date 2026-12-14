@@ -1,4 +1,7 @@
+import { MOMENTS_IMAGE_ACCEPT, isLivePhotoMedia, livePhotoMotionSource } from "../media/live-photo-client.mjs";
 import { forwardRef, memo, useEffect, useRef, useState } from "react";
+import "./phone-top.css";
+import "./styles.css";
 import { CSS } from "@dnd-kit/utilities";
 import { At, CaretLeft, CaretRight, ImageSquare, MapPin, Plus, User, X } from "@phosphor-icons/react";
 import { iosComment, iosCommentDark, iosLike, iosLikeDark, iosTrash, iosTrashDark } from "../../../assets/iosNativeStatus";
@@ -10,6 +13,8 @@ import { resolveUniqueLikedPeople } from "../social-interactions/likes.js";
 import { sortMomentsPosts } from "../moments-order.js";
 import { MediaAnnotationEditor } from "../media-annotation/index.jsx";
 import { PrivacyPreviewImage } from "../media-annotation/preview.jsx";
+import { useMomentsMediaSensors } from "../moments-workspace/editor.jsx";
+import { OriginalImageMarker } from "../moments-workspace/original-status.jsx";
 
 export const momentsPreviewModule = defineModule({
   id: "shared.moments-preview",
@@ -18,7 +23,56 @@ export const momentsPreviewModule = defineModule({
   description: "统一承载状态栏、个人主页、时间线与详情页；应用只提供数据和适配配置。",
 });
 
-export function ImageLightbox({ images = [], index = 0, onClose, onIndexChange, editable = false, onAnnotationChange }) {
+function LivePhotoLightboxMedia({ image, src, frameStyle, editing, onContextMenu }) {
+  const videoRef = useRef(null);
+  const hoveringRef = useRef(false);
+  const [playing, setPlaying] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const motionSrc = livePhotoMotionSource(image);
+  const recipe = image?.annotation;
+  const hasEdits = Boolean((recipe?.privacy?.enabled !== false && recipe?.privacy?.regions?.length)
+    || recipe?.highlights?.length || (recipe?.textVisible !== false && recipe?.text?.some((item) => item.text?.trim())));
+  const canPlay = Boolean(motionSrc && !hasEdits && !editing && !failed);
+  const stop = () => {
+    hoveringRef.current = false;
+    setPlaying(false);
+    const video = videoRef.current;
+    if (!video) return;
+    video.pause();
+    try { video.currentTime = 0; } catch { /* Metadata may still be loading. */ }
+  };
+  const start = async () => {
+    if (!canPlay || !videoRef.current) return;
+    hoveringRef.current = true;
+    try {
+      await videoRef.current.play();
+      if (!hoveringRef.current) stop();
+    } catch (error) {
+      if (hoveringRef.current && error?.name !== "AbortError") setFailed(true);
+    }
+  };
+  useEffect(() => {
+    if (!canPlay) stop();
+  }, [canPlay]);
+  useEffect(() => {
+    const video = videoRef.current;
+    const onVisibility = () => { if (document.hidden) stop(); };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => { hoveringRef.current = false; video?.pause(); document.removeEventListener("visibilitychange", onVisibility); };
+  }, []);
+  return <div className={`image-preview-live-photo${playing ? " is-playing" : ""}`} style={frameStyle}
+    tabIndex={canPlay ? 0 : undefined} role="img" aria-label="Live Photo 大图预览"
+    onMouseEnter={start} onMouseLeave={stop} onFocus={start} onBlur={stop}
+    onContextMenu={onContextMenu} onClick={(event) => event.stopPropagation()}>
+    <PrivacyPreviewImage image={image} src={src} alt="大图预览" fit="contain" style={{ width: "100%", height: "100%" }} />
+    {motionSrc && !hasEdits && <video ref={videoRef} data-live-photo-motion="true" src={motionSrc} muted loop playsInline preload="metadata" aria-hidden="true"
+      onPlaying={() => { if (hoveringRef.current && canPlay) setPlaying(true); else stop(); }}
+      onError={() => { stop(); setFailed(true); }} />}
+    <span className="image-preview-live-hint" role="status">{hasEdits ? "LIVE · 已添加标注，显示静态预览" : failed || !motionSrc ? "LIVE · 动态预览暂不可用" : playing ? "LIVE" : "LIVE · 悬停播放"}</span>
+  </div>;
+}
+
+export function ImageLightbox({ images = [], index = 0, onClose, onIndexChange, editable = false, onAnnotationChange, onContextMenu }) {
   const [editing, setEditing] = useState(false);
   const [localItems, setLocalItems] = useState(() => images.filter(Boolean));
   const [naturalSize, setNaturalSize] = useState(null);
@@ -48,17 +102,23 @@ export function ImageLightbox({ images = [], index = 0, onClose, onIndexChange, 
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
+  useEffect(() => setEditing(false), [currentIndex, currentSrc, editable]);
+  const imageContextMenu = (event) => onContextMenu?.(event, current, currentIndex);
   const previous = () => currentIndex > 0 && onIndexChange?.(currentIndex - 1);
   const next = () => currentIndex < items.length - 1 && onIndexChange?.(currentIndex + 1);
   useEffect(() => {
     const onKeyDown = (event) => {
-      if (event.key === "Escape") onClose?.();
+      if (event.key === "Escape") {
+        if (editing) setEditing(false);
+        else onClose?.();
+      }
+      if (editing) return;
       if (event.key === "ArrowLeft") previous();
       if (event.key === "ArrowRight") next();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [currentIndex, items.length, onClose]);
+  }, [currentIndex, items.length, onClose, editing]);
   if (!currentSrc) return null;
   const currentRecipe = current?.annotation;
   const updateAnnotation = (recipe) => {
@@ -78,10 +138,12 @@ export function ImageLightbox({ images = [], index = 0, onClose, onIndexChange, 
     <button type="button" className="image-preview-close" aria-label="关闭大图预览" onClick={onClose}><X size={22} /></button>
     {items.length > 1 && <button type="button" className="image-preview-nav is-previous" aria-label="上一张" disabled={currentIndex === 0} onClick={(event) => { event.stopPropagation(); previous(); }}><CaretLeft size={34} /></button>}
     {currentIsVideo
-      ? <video src={currentSrc} controls autoPlay playsInline onClick={(event) => event.stopPropagation()} />
+      ? <video src={currentSrc} controls autoPlay playsInline onContextMenu={imageContextMenu} onClick={(event) => event.stopPropagation()} />
+      : isLivePhotoMedia(current)
+        ? <LivePhotoLightboxMedia key={`${currentIndex}-${currentSrc}`} image={current} src={currentSrc} frameStyle={frameStyle} editing={editing} onContextMenu={imageContextMenu} />
       : currentRecipe
-        ? <div className="image-preview-annotated-frame" style={frameStyle} onClick={(event) => event.stopPropagation()}><PrivacyPreviewImage image={current} src={currentSrc} alt="大图预览" fit="contain" style={{ width: "100%", height: "100%" }} /></div>
-        : <img className="image-preview-lightbox-image" src={currentSrc} alt="大图预览" decoding="async" onClick={(event) => event.stopPropagation()} />}
+        ? <div className="image-preview-annotated-frame" style={frameStyle} onContextMenu={imageContextMenu} onClick={(event) => event.stopPropagation()}><PrivacyPreviewImage image={current} src={currentSrc} alt="大图预览" fit="contain" style={{ width: "100%", height: "100%" }} /></div>
+        : <img className="image-preview-lightbox-image" src={currentSrc} alt="大图预览" decoding="async" onContextMenu={imageContextMenu} onClick={(event) => event.stopPropagation()} />}
     {items.length > 1 && <button type="button" className="image-preview-nav is-next" aria-label="下一张" disabled={currentIndex === items.length - 1} onClick={(event) => { event.stopPropagation(); next(); }}><CaretRight size={34} /></button>}
     {items.length > 1 && <span className="image-preview-count">{currentIndex + 1} / {items.length}</span>}
     {editable && <button type="button" className="image-preview-annotate" onClick={(event) => { event.stopPropagation(); setEditing(true); }}>打码</button>}
@@ -179,6 +241,8 @@ export function MomentsPublishPreview({
 }) {
   const textRef = useRef(null);
   const imageInputRef = useRef(null);
+  const defaultSensors = useMomentsMediaSensors();
+  const mediaSensors = sensors || defaultSensors;
   const images = draft?.images || [];
   const imageIds = momentsDragItemIds(images.slice(0, 9), {
     prefix: "moments-publish-image",
@@ -186,7 +250,8 @@ export function MomentsPublishPreview({
   });
   const externalDrop = useMomentsExternalMediaDrop(onAddImages, !interactive || images.length >= 9);
   const openImagePicker = () => {
-    if (window.desktop?.pickPostImages && onPickImages) void onPickImages();
+    if (!interactive || images.length >= 9) return;
+    if (onPickImages) void onPickImages();
     else imageInputRef.current?.click();
   };
 
@@ -210,7 +275,7 @@ export function MomentsPublishPreview({
             ? <PrivacyPreviewImage key={imageIds[index]} image={image} src={getImageSrc(image)} fallbackSrc={getImageFallbackSrc(image)} alt="朋友圈内容" fit="cover" style={{ width: "100%", height: "100%" }} />
             : <DeferredPreviewImage key={imageIds[index]} src={getImageSrc(image)} fallbackSrc={getImageFallbackSrc(image)} alt="朋友圈内容" />);
         return onImageOpen
-          ? <button key={imageIds[index]} type="button" className="publish-image-open" aria-label={`查看第 ${index + 1} 张原图`} onClick={() => onImageOpen(getFullImageSrc(image), index, image)}>{media}</button>
+          ? <button key={imageIds[index]} type="button" className="publish-image-open" aria-label={`查看第 ${index + 1} 张原图`} onClick={() => onImageOpen(getFullImageSrc(image), index, image)}>{media}<OriginalImageMarker image={image} /></button>
           : media;
       })}
       {images.length < 9 && <div className="publish-add-tile" aria-hidden="true"><Plus size={37} weight="thin" /></div>}
@@ -223,11 +288,11 @@ export function MomentsPublishPreview({
       <div className="publish-nav"><span>取消</span><button type="button" className={publishClassName} onClick={onPublish} disabled={publishDisabled} aria-busy={publishBusy}>{publishLabel}</button></div>
       <div className="publish-body">
         <textarea ref={textRef} className={`publish-copy ${draft?.text ? "has-copy" : ""}`} rows="2" maxLength="2000" placeholder="这一刻的想法…" value={draft?.text || ""} readOnly={!interactive} onChange={(event) => onTextChange?.(event.target.value)} aria-label="朋友圈配文预览" />
-        {interactive && images.length ? <MomentsImageGridEditor images={images} itemIds={imageIds} sensors={sensors} onReorder={(from, to) => onImageDrag?.({ active: { id: imageIds[from] }, over: { id: imageIds[to] } })} onReplace={(index, files) => onReplaceImage?.(images[index], index, files)} onOpen={(image, index) => onImageOpen?.(getFullImageSrc(image), index, image)} renderMedia={({ item, id }) => { const props = { src: getImageSrc(item), fallbackSrc: getImageFallbackSrc(item), alt: "朋友圈内容" }; return isMomentsVideoMedia(item) ? <MediaPreview src={item} fallbackSrc={props.fallbackSrc} alt={props.alt} /> : renderImage ? renderImage({ key: id, image: item, index: images.indexOf(item), ...props }) : showAnnotations && item?.annotation ? <PrivacyPreviewImage image={item} src={props.src} fallbackSrc={props.fallbackSrc} alt={props.alt} fit="cover" style={{ width: "100%", height: "100%" }} /> : <DeferredPreviewImage {...props} />; }} acceptMedia maxItems={9} showLabel={false} dropOnContainer={false} className="" gridClassName="image-grid image-grid-publish" gridStyle={{ "--publish-columns": Math.min(images.length + (images.length < 9 ? 1 : 0), 3), width: `${Math.min(images.length + (images.length < 9 ? 1 : 0), 3) * 107 + (Math.min(images.length + (images.length < 9 ? 1 : 0), 3) - 1) * 4}px`, height: `${Math.ceil((images.length + (images.length < 9 ? 1 : 0)) / 3) * 107 + (Math.ceil((images.length + (images.length < 9 ? 1 : 0)) / 3) - 1) * 4}px` }} tileClassName="publish-sortable-image" addClassName="publish-add-tile" removeButtonClassName="publish-image-remove" onAdd={onAddImages} onPick={openImagePicker} /> : grid}
+        {interactive && images.length ? <MomentsImageGridEditor images={images} itemIds={imageIds} sensors={mediaSensors} onReorder={(from, to) => onImageDrag?.({ active: { id: imageIds[from] }, over: { id: imageIds[to] } })} onReplace={(index, files) => onReplaceImage?.(images[index], index, files)} onOpen={(image, index) => onImageOpen?.(getFullImageSrc(image), index, image)} renderMedia={({ item, id }) => { const props = { src: getImageSrc(item), fallbackSrc: getImageFallbackSrc(item), alt: "朋友圈内容" }; return isMomentsVideoMedia(item) ? <MediaPreview src={item} fallbackSrc={props.fallbackSrc} alt={props.alt} /> : renderImage ? renderImage({ key: id, image: item, index: images.indexOf(item), ...props }) : showAnnotations && item?.annotation ? <PrivacyPreviewImage image={item} src={props.src} fallbackSrc={props.fallbackSrc} alt={props.alt} fit="cover" style={{ width: "100%", height: "100%" }} /> : <DeferredPreviewImage {...props} />; }} acceptMedia maxItems={9} showLabel={false} dropOnContainer={false} className="" gridClassName="image-grid image-grid-publish" gridStyle={{ "--publish-columns": Math.min(images.length + (images.length < 9 ? 1 : 0), 3), width: `${Math.min(images.length + (images.length < 9 ? 1 : 0), 3) * 107 + (Math.min(images.length + (images.length < 9 ? 1 : 0), 3) - 1) * 4}px`, height: `${Math.ceil((images.length + (images.length < 9 ? 1 : 0)) / 3) * 107 + (Math.ceil((images.length + (images.length < 9 ? 1 : 0)) / 3) - 1) * 4}px` }} tileClassName="publish-sortable-image" addClassName="publish-add-tile" removeButtonClassName="publish-image-remove" onAdd={onAddImages} onPick={openImagePicker} /> : grid}
         {!images.length && (interactive
           ? <button type="button" className={`publish-add-tile publish-empty-add ${externalDrop.isExternalDragActive ? "is-external-drag" : ""}`} onClick={openImagePicker} aria-label="添加图片" {...externalDrop.dropProps}><Plus size={37} weight="thin" /></button>
           : <div className="publish-add-tile publish-empty-add" aria-hidden="true"><Plus size={37} weight="thin" /></div>)}
-        {interactive && <input ref={imageInputRef} type="file" accept="image/*" multiple={draft?.layoutMode !== "single-series"} hidden onChange={(event) => { onAddImages?.(event.target.files); event.target.value = ""; }} />}
+        {interactive && <input ref={imageInputRef} type="file" accept={MOMENTS_IMAGE_ACCEPT} multiple={draft?.layoutMode !== "single-series"} hidden onChange={(event) => { onAddImages?.(event.target.files); event.target.value = ""; }} />}
         <div className="publish-options">
           <div><MapPin size={23} weight="regular" /><span>{draft?.location || "所在位置"}</span><CaretRight size={18} /></div>
           <div><At size={24} weight="regular" /><span>提醒谁看</span><CaretRight size={18} /></div>
@@ -243,8 +308,9 @@ export function MomentsPublishPreview({
 // scroller and previously left every row below the initial viewport as a blank
 // tile. Full-size originals are still only requested by the explicit image
 // preview action through getFullImageSrc.
-function DeferredPreviewImage({ src, fallbackSrc = "", alt, className = "", style }) {
+function DeferredPreviewImage({ src, fallbackSrc = "", alt, className = "", style, originalImage }) {
   const preferredSource = src || fallbackSrc || "";
+  const imageRef = useRef(null);
   const [activeSource, setActiveSource] = useState(preferredSource);
   const [failed, setFailed] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -252,7 +318,16 @@ function DeferredPreviewImage({ src, fallbackSrc = "", alt, className = "", styl
   useEffect(() => {
     setActiveSource(preferredSource);
     setFailed(false);
-    setLoaded(false);
+    // A cached image can finish and dispatch onLoad before this passive effect
+    // runs (notably when relinking an original with the same display hash).
+    // Preserve the readiness of that exact resource instead of resetting it
+    // to "loading" with no subsequent load event to recover the state.
+    const image = imageRef.current;
+    setLoaded(Boolean(image
+      && image.getAttribute("src") === preferredSource
+      && image.complete
+      && image.naturalWidth > 0
+      && image.naturalHeight > 0));
   }, [preferredSource]);
 
   const useFallback = () => {
@@ -271,8 +346,9 @@ function DeferredPreviewImage({ src, fallbackSrc = "", alt, className = "", styl
       data-morrow-image-state={failed ? "failed" : loaded ? "loaded" : activeSource ? "loading" : "empty"}
       title={failed ? "图片无法加载" : undefined}
     >
-      {activeSource && <img src={activeSource} data-morrow-full-src={fallbackSrc && fallbackSrc !== activeSource ? fallbackSrc : undefined} alt={failed ? `${alt}（加载失败）` : alt} decoding="async" onLoad={(event) => { if (event.currentTarget.dataset.morrowExportPromote === "true") return; setLoaded(true); }} onError={(event) => { if (event.currentTarget.dataset.morrowExportPromote === "true") return; useFallback(); }} />}
+      {activeSource && <img ref={imageRef} src={activeSource} data-morrow-full-src={fallbackSrc && fallbackSrc !== activeSource ? fallbackSrc : undefined} alt={failed ? `${alt}（加载失败）` : alt} decoding="async" onLoad={(event) => { if (event.currentTarget.dataset.morrowExportPromote === "true") return; setLoaded(true); }} onError={(event) => { if (event.currentTarget.dataset.morrowExportPromote === "true") return; useFallback(); }} />}
       {failed && <small>图片无法加载</small>}
+      {originalImage && <OriginalImageMarker image={originalImage} />}
     </span>
   );
 }
@@ -530,16 +606,19 @@ export function MomentsImageGrid({ images = [], variant = "timeline", getImageSr
     <div className={`image-grid image-grid-${count} image-grid-${variant}`} style={style}>
       {list.map((image, index) => {
         const key = image?.id || `${getImageSrc(image)}-${index}`;
-        if (variant !== "series") {
-        const props = { key, image, src: getImageSrc(image), fallbackSrc: getImageFallbackSrc(image), alt: "朋友圈内容" };
-          return isMomentsVideoMedia(image) ? <MediaPreview key={key} src={image} fallbackSrc={props.fallbackSrc} alt={props.alt} /> : renderImage ? renderImage(props) : <MediaPreview key={key} src={image} fallbackSrc={props.fallbackSrc} alt={props.alt} />;
-        }
         const publishNumber = count - index;
         const row = seriesRows - Math.floor((publishNumber - 1) / 3);
-        const groupStart = Math.floor((publishNumber - 1) / 3) * 3 + 1;
-        const groupEnd = Math.min(groupStart + 2, count);
-        const props = { key, image, src: getImageSrc(image), fallbackSrc: getImageFallbackSrc(image), alt: "连续单图内容", style: { gridRow: row, gridColumn: groupEnd - publishNumber + 1 } };
-        return isMomentsVideoMedia(image) ? <MediaPreview key={key} src={image} fallbackSrc={props.fallbackSrc} alt={props.alt} style={props.style} /> : renderImage ? renderImage(props) : <MediaPreview key={key} src={image} fallbackSrc={props.fallbackSrc} alt={props.alt} style={props.style} />;
+        const groupEnd = Math.min(Math.floor((publishNumber - 1) / 3) * 3 + 3, count);
+        const props = {
+          src: getImageSrc(image),
+          fallbackSrc: getImageFallbackSrc(image),
+          alt: variant === "series" ? "连续单图内容" : "朋友圈内容",
+          style: variant === "series" ? { gridRow: row, gridColumn: groupEnd - publishNumber + 1 } : undefined,
+        };
+        if (isMomentsVideoMedia(image)) return <MediaPreview key={key} {...props} src={image} />;
+        if (renderImage) return renderImage({ key, image, index, ...props });
+        if (image?.annotation) return <PrivacyPreviewImage key={key} image={image} {...props} fit="cover"><OriginalImageMarker image={image} /></PrivacyPreviewImage>;
+        return <DeferredPreviewImage key={key} {...props} originalImage={image} />;
       })}
     </div>
   );
@@ -634,6 +713,12 @@ function defaultCommentTime(value, fallbackDate) {
   return `${date.getMonth() + 1}月${date.getDate()}日 ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+const nativeComposeSmileLight = "data:image/png;base64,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";
+
+export function NativeComposeSmileIcon() {
+  return <img className="detail-compose-icon detail-compose-smile" src={nativeComposeSmileLight} alt="" />;
+}
+
 export function NativeComposeImageIcon() {
   return <svg className="detail-compose-icon detail-compose-image" viewBox="0 0 84 68" aria-hidden="true"><rect x="4.5" y="4.5" width="75" height="59" rx="1.8" fill="none" stroke="currentColor" strokeWidth="5.6" strokeLinejoin="round" /><path d="M7.5 52.5L31.7 29.5L48.4 45.2L58.6 36.3L77.2 54.3" fill="none" stroke="currentColor" strokeWidth="5.6" strokeLinecap="round" strokeLinejoin="round" /></svg>;
 }
@@ -642,8 +727,8 @@ function MomentsDetailImage({ index, onImageOpen, onReplaceImage, getFullImageSr
   const externalDrop = useMomentsExternalMediaDrop((files) => onReplaceImage?.(index, files), !onReplaceImage);
   const className = `${onImageOpen ? "detail-image-button" : "detail-image-frame"} ${externalDrop.isExternalDragActive ? "is-external-drop-target" : ""}`;
   const dropProps = onReplaceImage ? externalDrop.dropProps : {};
-  if (!onImageOpen) return <span className={className} data-moments-preview-image-index={index} {...dropProps}>{children}</span>;
-  return <button type="button" className={className} data-moments-preview-image-index={index} aria-label={`查看第 ${index + 1} 张原图`} onClick={() => onImageOpen(getFullImageSrc(image), index, image)} {...dropProps}>{children}</button>;
+  if (!onImageOpen) return <span className={className} data-moments-preview-image-index={index} {...dropProps}>{children}<OriginalImageMarker image={image} /></span>;
+  return <button type="button" className={className} data-moments-preview-image-index={index} aria-label={`查看第 ${index + 1} 张原图`} onClick={() => onImageOpen(getFullImageSrc(image), index, image)} {...dropProps}>{children}<OriginalImageMarker image={image} /></button>;
 }
 
 export const MomentsDetailPreview = memo(function MomentsDetailPreview({
@@ -686,7 +771,13 @@ export const MomentsDetailPreview = memo(function MomentsDetailPreview({
           {!!post.images?.length && <div className={`detail-grid detail-grid-${Math.min(post.images.length, 9)}`}>{post.images.slice(0, 9).map((image, index) => {
             const key = image?.id || index;
             const props = { src: getImageSrc(image), fallbackSrc: getImageFallbackSrc(image), alt: "朋友圈图片" };
-            const preview = isMomentsVideoMedia(image) ? <MediaPreview src={image} fallbackSrc={props.fallbackSrc} alt={props.alt} /> : renderImage ? renderImage({ key, ...props }) : <DeferredPreviewImage {...props} />;
+            const preview = isMomentsVideoMedia(image)
+              ? <MediaPreview src={image} fallbackSrc={props.fallbackSrc} alt={props.alt} />
+              : renderImage
+                ? renderImage({ key, image, index, fit: post.images.length === 1 ? "contain" : "cover", ...props })
+                : image?.annotation
+                  ? <PrivacyPreviewImage image={image} {...props} fit={post.images.length === 1 ? "contain" : "cover"} />
+                  : <DeferredPreviewImage {...props} />;
             return <MomentsDetailImage key={key} index={index} image={image} getFullImageSrc={getFullImageSrc} onImageOpen={onImageOpen} onReplaceImage={onReplaceImage}>{preview}</MomentsDetailImage>;
           })}</div>}
           <div className="detail-meta"><div className="detail-meta-copy"><span>{formatPostTime(post.datetime)}</span>{post.location && <b>{post.location}</b>}<img className="detail-delete-icon" src={theme === "dark" ? iosTrashDark : iosTrash} alt="" /></div><button className="detail-more-button" aria-label="更多操作"><span className="detail-more-action" aria-hidden="true" /></button></div>
@@ -701,15 +792,7 @@ export const MomentsDetailPreview = memo(function MomentsDetailPreview({
           return <div className="detail-comment" key={comment.id}><img src={person?.avatar} alt="" /><div><span><strong>{person?.name || "未知人物"}</strong><time>{formatCommentTime(comment.datetime, post.datetime)}</time></span><p>{replyPerson && <>回复 <b>{replyPerson.name}</b>：</>}{comment.text}</p></div></div>;
         })}</div></div>}
       </div> : null}
-      {variant.slots?.compose && <div className="detail-compose"><span>发表评论：</span>{compose || <><span className="planner-compose-smile">☺</span><NativeComposeImageIcon /></>}</div>}
+      {variant.slots?.compose && <div className="detail-compose"><span>发表评论：</span>{compose || <><NativeComposeSmileIcon /><NativeComposeImageIcon /></>}</div>}
     </div>
   );
-}, (previous, next) => previous.profile === next.profile
-  && previous.post === next.post
-  && previous.people === next.people
-  && previous.theme === next.theme
-  && previous.renderImage === next.renderImage
-  && previous.getImageSrc === next.getImageSrc
-  && previous.getImageFallbackSrc === next.getImageFallbackSrc
-  && previous.getFullImageSrc === next.getFullImageSrc
-  && previous.onImageOpen === next.onImageOpen);
+});

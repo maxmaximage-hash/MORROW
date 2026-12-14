@@ -29,7 +29,8 @@ assert.match(captureSource, /EXPORT_JPEG_QUALITY = 100/, "长图与当前屏必�
 assert.match(desktopSource, /image\.toJPEG\(jpegQuality\)/, "Electron 不得把高质量截图再次固定压缩为 95");
 assert.match(appSource, /getImageSrc=\{\(image\) => displayImageSrc\(image, true\)\}/, "日常预览必须先请求轻量缩略图");
 assert.match(appSource, /function ThumbnailBackedImage[\s\S]*displayImageSrc\(image, true\)[\s\S]*data-morrow-full-src/, "编辑区与发布预览必须统一使用缩略图，并为导出保留原图提升标记");
-assert.match(appSource, /renderMedia=\{\(\{ item \}\) => <ThumbnailBackedImage image=\{item\} alt=\{item\.name \|\| "已上传图片"\}/, "朋友圈编辑区不得直接解码原始大图");
+assert.match(appSource, /<MomentsContentEditor\b[\s\S]*renderMedia: \(\{ item \}\) => <ThumbnailBackedImage image=\{item\} alt=\{item\.name \|\| "已上传图片"\}/, "共享朋友圈编辑器的媒体适配器必须使用缩略图，并保留导出原图提升标记");
+assert.equal((appSource.match(/renderMedia: \(\{ item \}\) => <ThumbnailBackedImage image=\{item\}/g) || []).length, 2, "独立与canonical朋友圈编辑器都必须使用ThumbnailBackedImage");
 assert.match(appSource, /<MomentsPublishPreview[\s\S]*getImageSrc=\{\(image\) => displayImageSrc\(image, true\)\}/, "发布页预览不得直接解码原始大图");
 assert.match(captureSource, /promoteVisiblePreviewImages/, "导出必须只把当前可见缩略图临时提升为原图");
 assert.match(captureSource, /img\[data-morrow-full-src\]/, "导出原图提升必须使用受控的图片标记");

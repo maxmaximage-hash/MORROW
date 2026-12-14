@@ -8,7 +8,8 @@ import {
   useTextAnnotationFonts,
 } from "../../creation-studio/runtime/modules/shared/text-annotation/index.jsx";
 import { mediaTextLayerForSize, normalizeMediaAnnotationRecipe } from "./index.mjs";
-import { drawQuadPrivacyEffect, normalizeQuadPoints, quadBounds, rectangleQuad } from "./quad-renderer.js";
+import { renderQuadPrivacyOverlay, normalizeQuadPoints, quadBounds, rectangleQuad } from "./quad-renderer.js";
+import { privacyRasterSize } from "./privacy-raster.mjs";
 
 export { MEDIA_ANNOTATION_VERSION, mediaAnnotationFor, mediaAnnotationLayerOrder, mediaSource, normalizeMediaAnnotationMap, normalizeMediaAnnotationRecipe, patchMediaAnnotationMap, pruneMediaAnnotationMap, stableMediaIdentity } from "./index.mjs";
 
@@ -97,23 +98,27 @@ function QuadPrivacyCanvas({ source, layer, width, height, style }) {
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    canvas.width = width;
-    canvas.height = height;
+    const size = privacyRasterSize(source?.naturalWidth || width, source?.naturalHeight || height);
+    canvas.width = size.width;
+    canvas.height = size.height;
     const context = canvas.getContext("2d");
     if (!context) return;
-    context.clearRect(0, 0, width, height);
+    context.clearRect(0, 0, canvas.width, canvas.height);
     if (!source || layer.previewVisible === false) return;
-    (layer.items || []).forEach((item) => drawQuadPrivacyEffect(context, source, {
-      sourceWidth: source.naturalWidth || width,
-      sourceHeight: source.naturalHeight || height,
-      destinationWidth: width,
-      destinationHeight: height,
-      points: pointsFromItem(item, width, height).map((point) => ({ x: point.x / width, y: point.y / height })),
+    if (!(layer.items || []).length) return;
+    const overlay = renderQuadPrivacyOverlay(source, {
+      regions: layer.items.map((item) => ({ points: pointsFromItem(item, width, height).map((point) => ({ x: point.x / width, y: point.y / height })) })),
       effectType: layer.effectType,
       intensity: layer.intensity,
-    }));
+    });
+    // Privacy pixels use the shared raster size; annotation/text coordinates
+    // retain their existing logical dimensions and font sizing behavior.
+    canvas.width = overlay.width;
+    canvas.height = overlay.height;
+    context.imageSmoothingEnabled = layer.effectType !== "pixelate";
+    context.drawImage(overlay, 0, 0);
   }, [height, layer, source, width]);
-  return <canvas ref={canvasRef} className="media-quad-privacy-canvas" style={style} width={width} height={height} aria-hidden="true" />;
+  return <canvas ref={canvasRef} className="media-quad-privacy-canvas" style={{ ...style, imageRendering: layer.effectType === "pixelate" ? "pixelated" : "auto" }} aria-hidden="true" />;
 }
 
 function QuadPrivacyEditor({ layer, width, height, selectedId, onSelect, onAdd, onUpdate, style }) {

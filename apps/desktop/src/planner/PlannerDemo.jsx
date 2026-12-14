@@ -1,14 +1,16 @@
+import { MomentsContentEditor, useMomentsMediaSensors } from "../modules/shared/moments-workspace/editor.jsx";
+import { useMomentsImageViewer } from "../modules/shared/moments-workspace/viewer.jsx";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { MouseSensor, TouchSensor, useSensor, useSensors } from "@dnd-kit/core";
+import { createPortal, flushSync } from "react-dom";
 import { privateDomainAppManifest, privateDomainWorkspaceLayout } from "../apps/private-domain/manifest";
 import { assetTrashPurgeAt, daysUntilAssetPurge, purgeExpiredAssetRecords } from "../modules/private-domain/asset-trash";
 import { normalizeProfileForPreview, ProfileAssetUploaders } from "../modules/shared/account-profile/index.jsx";
 import { createPublishStagingDescriptor } from "../modules/shared/asset-folder";
+import { mediaFileIndex } from "../modules/shared/media/media-file-index.mjs";
 import { activeWatermarkPreset, publishWatermarkPreset, WatermarkPreviewImage, watermarkExportOptions } from "../modules/private-domain/watermark/index.jsx";
-import { isMomentsImageFile, isMomentsMediaFile, isMomentsVideoFile, MOMENTS_VISIBILITY_OPTIONS, MomentsDateField, MomentsEmojiPicker, MomentsFancyTextTool, MomentsImageGridEditor, MomentsLocationField, MomentsSelectField, MomentsTextField, readMomentsMediaFiles, reorderMomentsImages, replaceMomentsImage, validateMomentsContent } from "../modules/shared/moments-editor/index.jsx";
+import { isMomentsImageFile, isMomentsMediaFile, isMomentsVideoFile, MomentsDateField, MomentsSelectField, readMomentsMediaFiles, reorderMomentsImages, replaceMomentsImage, validateMomentsContent } from "../modules/shared/moments-editor/index.jsx";
 import { momentsDragItemIds } from "../modules/shared/moments-editor/drag-identity.mjs";
-import { FittedPhonePreview, ImageLightbox, MomentsPublishPreview, MomentsTimelinePreview, PhoneDeviceFrame } from "../modules/shared/moments-preview/index.jsx";
+import { FittedPhonePreview, MomentsDetailPreview, MomentsPublishPreview, MomentsTimelinePreview, PhoneDeviceFrame } from "../modules/shared/moments-preview/index.jsx";
 import { SortableWorkspace } from "../modules/shared/workspace-layout/index.jsx";
 import { morrowThumbnailUrl } from "../modules/shared/media/thumbnail.js";
 import { mediaAnnotationFor, normalizeMediaAnnotationMap, pruneMediaAnnotationMap, stableMediaIdentity } from "../modules/shared/media-annotation/index.mjs";
@@ -367,6 +369,7 @@ function normalizeLibraryAsset(asset = {}) {
     ...asset,
     contentType: normalizeContentType(asset.contentType),
     images: [...(asset.images || [])],
+    mediaFiles: mediaFileIndex(asset.images),
     mediaAnnotations: normalizeMediaAnnotationMap(asset.mediaAnnotations, asset.images || [], asset.id),
     tags: [...(asset.tags || [])],
   };
@@ -653,10 +656,6 @@ function plannerNativeProfile(profile) {
   return normalizeProfileForPreview(profile);
 }
 
-function PlannerImagePreview({ value, onClose, onIndexChange, onAnnotationChange }) {
-  if (!value?.items?.length) return null;
-  return <ImageLightbox images={value.items} index={value.index} onClose={onClose} onIndexChange={onIndexChange} editable={Boolean(value.editable)} onAnnotationChange={onAnnotationChange} />;
-}
 
 function shiftMonth(monthValue, offset) {
   const [year, month] = String(monthValue).split("-").map(Number);
@@ -1172,10 +1171,9 @@ function ContentLibraryPanel({ assets, posts, tags, templates, incomingAssetRequ
   }
   function updateEditorDraft(patch) {
     if (editorAssetId) {
-      onUpdateAsset(editorAssetId, patch);
-      return;
+      return onUpdateAsset?.(editorAssetId, patch) || false;
     }
-    if (!editorDraft) return;
+    if (!editorDraft) return false;
     const next = { ...editorDraft, ...patch };
     const meaningful = Boolean(
       String(next.text || "").trim()
@@ -1186,11 +1184,13 @@ function ContentLibraryPanel({ assets, posts, tags, templates, incomingAssetRequ
     );
     if (!meaningful) {
       setEditorDraft(next);
-      return;
+      return false;
     }
-    const created = onCreateAsset(next, patch);
+    const created = onCreateAsset?.(next, patch);
+    if (!created?.id) return false;
     setEditorAssetId(created.id);
     setEditorDraft(null);
+    return created;
   }
   function applyEditorTemplate(templateId) {
     const template = templates.find((item) => item.id === templateId);
@@ -1204,8 +1204,8 @@ function ContentLibraryPanel({ assets, posts, tags, templates, incomingAssetRequ
     });
   }
   async function closeEditor() {
-    const synced = await onFlush();
-    if (!synced) return;
+    const synced = typeof onFlush === "function" && await onFlush();
+    if (synced !== true) return;
     if (editorAssetId) setSelectedAssetId(editorAssetId);
     setEditorDraft(null);
     setEditorAssetId("");
@@ -1561,6 +1561,7 @@ function ContentLibraryPanel({ assets, posts, tags, templates, incomingAssetRequ
           templates={templates}
           variant={privateDomainAppManifest.adapters.editor}
           onUpdate={updateEditorDraft}
+          onFlush={onFlush}
           onNew={openNewContent}
           onDelete={() => {}}
           onImageOpen={onImageOpen}
@@ -1800,10 +1801,7 @@ function PostPreview({ post, posts, onImageOpen, profile, theme = "light", onSel
   const [showPrivacy, setShowPrivacy] = useState(true);
   const [publishAction, setPublishAction] = useState("");
   const [publishError, setPublishError] = useState("");
-  const sensors = useSensors(
-    useSensor(MouseSensor, { activationConstraint: { distance: 1 } }),
-    useSensor(TouchSensor, { activationConstraint: { delay: 0, tolerance: 4 } }),
-  );
+  const sensors = useMomentsMediaSensors();
   const previewWatermark = useMemo(() => watermark?.previewEnabled ? activeWatermarkPreset(watermark) : null, [watermark]);
   const renderPreviewImage = useMemo(() => (props) => {
     const { key, image, ...imageProps } = props;
@@ -1812,6 +1810,13 @@ function PostPreview({ post, posts, onImageOpen, profile, theme = "light", onSel
       image={image}
       {...imageProps}
       showPrivacy={showPrivacy}
+      onContextMenu={(event) => {
+        const showMenu = window.morrowDesktop?.showMediaContextMenu;
+        if (!showMenu) return;
+        event.preventDefault();
+        event.stopPropagation();
+        void showMenu(plannerMediaSrc(image)).catch((error) => window.alert(error?.message || "无法在访达中显示这张图片"));
+      }}
       renderBase={previewWatermark ? (baseProps) => <WatermarkPreviewImage {...baseProps} settings={previewWatermark} /> : undefined}
     />;
   }, [previewWatermark, showPrivacy]);
@@ -1825,7 +1830,7 @@ function PostPreview({ post, posts, onImageOpen, profile, theme = "light", onSel
   const isSubmitted = Boolean(post?.scheduleSnapshot);
   function openTimelinePost(postId) {
     onSelectPost(postId);
-    setMode("publish");
+    setMode("detail");
   }
   async function replacePreviewImage(_, index, files) {
     if (index < 0 || index >= post?.images?.length) return;
@@ -1845,6 +1850,13 @@ function PostPreview({ post, posts, onImageOpen, profile, theme = "light", onSel
     } catch (error) {
       window.alert?.(error?.message || "图片导入失败");
     }
+  }
+  async function pickPreviewImages() {
+    if (!editable || !post || post.images.length >= 9) return;
+    try {
+      const result = await plannerBridgeRequest("images-pick", { limit: 9 - post.images.length });
+      if (result.images?.length) onUpdate?.({ images: [...post.images, ...result.images] });
+    } catch (error) { window.alert?.(error?.message || "图片选择失败"); }
   }
   function reorderPreviewImages({ active, over }) {
     if (!over || active.id === over.id || !nativePost) return;
@@ -1880,7 +1892,8 @@ function PostPreview({ post, posts, onImageOpen, profile, theme = "light", onSel
           <PhoneDeviceFrame className="planner-phone-device-frame">
             {mode === "home"
               ? <MomentsTimelinePreview posts={nativePosts} profile={nativeProfile} theme={theme} variant={privateDomainAppManifest.adapters.preview} selectedId={post?.id} onOpenPost={openTimelinePost} getImageSrc={(image) => morrowThumbnailUrl(image?.src || image)} renderImage={renderPreviewImage} />
-              : <MomentsPublishPreview draft={nativePost || { text: "", images: [], location: "", visibility: "公开" }} theme={theme} sensors={sensors} onPublish={submitFromPreview} publishLabel={publishLabel} publishDisabled={!editable || isSubmitted || publishAction === "submit"} publishBusy={publishAction === "submit"} publishClassName={isSubmitted ? "is-submitted" : publishAction === "submit" ? "is-submitting" : ""} onImageDrag={reorderPreviewImages} onImageOpen={(source) => onImageOpen?.(source, post?.images || [], { editable, postId: post?.id })} onTextChange={(text) => onUpdate?.({ text })} onAddImages={addPreviewImages} onReplaceImage={replacePreviewImage} getImageSrc={(image) => morrowThumbnailUrl(image?.src || image)} getImageFallbackSrc={(image) => image?.src || image} getFullImageSrc={(image) => image?.src || image} renderImage={renderPreviewImage} interactive={editable && Boolean(nativePost)} />}
+               : mode === "detail" ? <MomentsDetailPreview post={nativePost} profile={nativeProfile} theme={theme} variant={privateDomainAppManifest.adapters.preview} onBack={() => setMode("home")} getImageSrc={(image) => morrowThumbnailUrl(image?.src || image)} getFullImageSrc={(image) => image?.src || image} onImageOpen={(source) => onImageOpen?.(source, post?.images || [], { editable, postId: post?.id })} onReplaceImage={editable ? (index, files) => replacePreviewImage(null, index, files) : undefined} renderImage={renderPreviewImage} />
+              : <MomentsPublishPreview draft={nativePost || { text: "", images: [], location: "", visibility: "公开" }} theme={theme} sensors={sensors} onPublish={submitFromPreview} publishLabel={publishLabel} publishDisabled={!editable || isSubmitted || publishAction === "submit"} publishBusy={publishAction === "submit"} publishClassName={isSubmitted ? "is-submitted" : publishAction === "submit" ? "is-submitting" : ""} onImageDrag={reorderPreviewImages} onImageOpen={(source) => onImageOpen?.(source, post?.images || [], { editable, postId: post?.id })} onTextChange={(text) => onUpdate?.({ text })} onAddImages={addPreviewImages} onPickImages={pickPreviewImages} onReplaceImage={replacePreviewImage} getImageSrc={(image) => morrowThumbnailUrl(image?.src || image)} getImageFallbackSrc={(image) => image?.src || image} getFullImageSrc={(image) => image?.src || image} renderImage={renderPreviewImage} interactive={editable && Boolean(nativePost)} />}
           </PhoneDeviceFrame>
         </FittedPhonePreview>
       </div>
@@ -1891,7 +1904,7 @@ function PostPreview({ post, posts, onImageOpen, profile, theme = "light", onSel
   );
 }
 
-function PostEditor({ post, posts, tags, templates, variant, onUpdate, onNew, onDelete, onImageOpen, onPreparePublish, onSubmitPost, onToggleStatus, onCreateTag, onApplyTemplate, onSaveTemplate, onSaveAndSchedule, mode = "schedule", onClose, editorTitle = "朋友圈编辑页", locked = false, onDuplicateLocked, syncStatus = "saved", syncError = "" }) {
+function PostEditor({ post, posts, tags, templates, variant, onUpdate, onFlush, onNew, onDelete, onImageOpen, onPreparePublish, onSubmitPost, onToggleStatus, onCreateTag, onApplyTemplate, onSaveTemplate, onSaveAndSchedule, mode = "schedule", onClose, editorTitle = "朋友圈编辑页", locked = false, onDuplicateLocked, syncStatus = "saved", syncError = "" }) {
   const tagPickerRef = useRef(null);
   const tagPickerPopupRef = useRef(null);
   const [publishAction, setPublishAction] = useState("");
@@ -1917,6 +1930,7 @@ function PostEditor({ post, posts, tags, templates, variant, onUpdate, onNew, on
   const [templateId, setTemplateId] = useState("");
   const [templateName, setTemplateName] = useState("");
   const [selectedAdCopyId, setSelectedAdCopyId] = useState("");
+  const latestCaptionTargetRef = useRef(null);
   const isSubmitted = Boolean(post.scheduleSnapshot);
   const isPublishedSchedule = post.scheduleSnapshot?.status === "published" || post.status === "published";
   const isPublishedRecord = locked || isPublishedSchedule;
@@ -1927,10 +1941,6 @@ function PostEditor({ post, posts, tags, templates, variant, onUpdate, onNew, on
   const deleteLabel = isPublishedLocked
     ? "已发布内容不可删除"
     : isSubmitted ? "删除这条内容" : "删除这条草稿";
-  const sensors = useSensors(
-    useSensor(MouseSensor, { activationConstraint: { distance: 1 } }),
-    useSensor(TouchSensor, { activationConstraint: { delay: 0, tolerance: 4 } }),
-  );
   const imageItems = useMemo(
     () => momentsDragItemIds(post.images, { prefix: `planner-image-${post.id}` }),
     [post.id, post.images],
@@ -1966,6 +1976,7 @@ function PostEditor({ post, posts, tags, templates, variant, onUpdate, onNew, on
   );
   const selectedAdCopy = adCopyVariants.find((variant) => variant.id === selectedAdCopyId) || adCopyVariants[0] || null;
   const activeCopyText = mode === "library" && editorContentType === "ad" ? selectedAdCopy?.text || "" : post.text || "";
+  latestCaptionTargetRef.current = { postId: post.id, text: activeCopyText, copyId: mode === "library" && editorContentType === "ad" ? selectedAdCopy?.id || "" : "", readOnly: isPublishedRecord };
   const activeCopyLabel = mode === "library" && editorContentType === "ad" ? selectedAdCopy?.label || "广告文案" : "朋友圈配文";
   const scopedTags = useMemo(() => tagsForType(tags, editorContentType), [tags, editorContentType]);
   const tagUsage = useMemo(() => {
@@ -2218,19 +2229,37 @@ function PostEditor({ post, posts, tags, templates, variant, onUpdate, onNew, on
     setTemplateName("");
   }
   function updateSelectedAdCopy(text) {
-    if (!selectedAdCopy) return;
+    if (!selectedAdCopy || typeof onUpdate !== "function") return false;
     const updatedAt = new Date().toISOString();
     const nextVariants = adCopyVariants.map((variant) => variant.id === selectedAdCopy.id
       ? { ...variant, text, updatedAt }
       : variant);
-    onUpdate({
+    return onUpdate({
       copyVariants: nextVariants,
       ...(nextVariants[0]?.id === selectedAdCopy.id ? { text } : {}),
     });
   }
   function updateActiveCopyText(text) {
-    if (mode === "library" && editorContentType === "ad") updateSelectedAdCopy(text);
-    else onUpdate({ text });
+    if (mode === "library" && editorContentType === "ad") return updateSelectedAdCopy(text);
+    return typeof onUpdate === "function" ? onUpdate({ text }) : false;
+  }
+  async function selectLibraryCaption(text) {
+    const target = latestCaptionTargetRef.current;
+    if (!target?.postId || target.readOnly || typeof onUpdate !== "function" || typeof onFlush !== "function") {
+      throw new Error("当前内容无法编辑或保存，未计入引用次数");
+    }
+    let accepted = false;
+    // Planner's layout effect hands the fresh snapshot to the root save queue
+    // synchronously. The flush callback then persists that snapshot, not the
+    // render closure that existed before the caption was selected.
+    flushSync(() => { accepted = updateActiveCopyText(text); });
+    const updated = latestCaptionTargetRef.current;
+    const expectedPostId = mode === "library" && accepted?.id ? accepted.id : target.postId;
+    if (!accepted || updated?.readOnly || updated?.postId !== expectedPostId || updated?.copyId !== target.copyId || updated?.text !== text) {
+      throw new Error("文案未写入当前内容，未计入引用次数");
+    }
+    if (await onFlush() !== true) throw new Error("文案尚未保存，未计入引用次数");
+    return true;
   }
   function updateContentType(contentType) {
     const nextType = normalizeContentType(contentType);
@@ -2301,16 +2330,18 @@ function PostEditor({ post, posts, tags, templates, variant, onUpdate, onNew, on
           </div>
           <p>{normalizeAdStatus(post.adStatus) === AD_STATUS_ACTIVE ? "使用中的广告方案会持续显示在待排期中，排期后不会消失。" : "已暂停的广告方案仍保留在广告内容库，但不会显示在待排期中。"}</p>
         </section>}
-        <MomentsTextField
-          className=""
-          rows={mode === "library" ? 5 : 7}
-          label={activeCopyLabel}
-          value={activeCopyText}
-          onChange={updateActiveCopyText}
+        <MomentsContentEditor
+          value={{ ...post, text: activeCopyText }}
+          onChange={(patch) => Object.hasOwn(patch, "text") ? updateActiveCopyText(patch.text) : onUpdate(patch)}
+          onSelectCaption={selectLibraryCaption}
           variant={variant}
-          actions={<span className="editor-copy-tools"><small>{activeCopyText.length}/{variant.tokens?.textMaxLength || 2000}</small><MomentsEmojiPicker value={activeCopyText} onChange={updateActiveCopyText} /><MomentsFancyTextTool value={activeCopyText} onChange={updateActiveCopyText} /></span>}
-        />
-        {mode !== "library" && normalizeContentType(post.contentType) === "ad" && (
+          textLabel={activeCopyLabel}
+          readOnly={isPublishedRecord}
+          mediaBusy={imagePickerBusy}
+          media={{ itemIds: imageItems, onAdd: addImages, onReplace: replaceImage,
+            onOpen: (image) => onImageOpen(plannerMediaSrc(image), post.images, { postId: post.id }),
+            onPick: openFastImagePicker, renderMedia: renderEditorMedia, acceptMedia: true }}
+          slots={{ afterText: (<>{mode !== "library" && normalizeContentType(post.contentType) === "ad" && (
           <section className="editor-template-panel">
             <header><span>广告方案</span><small>保存广告文案、图片、标签和位置，不保存排期时间。</small></header>
             <div className="editor-template-actions">
@@ -2325,11 +2356,9 @@ function PostEditor({ post, posts, tags, templates, variant, onUpdate, onNew, on
               <button type="button" disabled={!templateName.trim()} onClick={saveTemplate}>保存方案</button>
             </div>
           </section>
-        )}
-        <MomentsImageGridEditor images={post.images} itemIds={imageItems} sensors={sensors} onReorder={(from, to) => onUpdate({ images: reorderMomentsImages(post.images, from, to) })} onAdd={addImages} onReplace={replaceImage} onRemove={(index) => onUpdate({ images: post.images.filter((_, itemIndex) => itemIndex !== index) })} onOpen={(src) => onImageOpen(plannerMediaSrc(src), post.images, { editable: !isPublishedRecord, postId: post.id })} onPick={openFastImagePicker} renderMedia={renderEditorMedia} acceptMedia disabled={isPublishedRecord} hint={isPublishedRecord ? `${post.images.length}/9 · 点击查看原图 · 已发布图片只读` : undefined} busy={imagePickerBusy} className="planner-image-field" gridClassName="planner-image-grid" tileClassName="planner-sortable-image" addClassName="planner-image-add" removeButtonClassName="planner-image-remove" />
-        {mediaImportError && <p className="editor-validation-message" role="alert">{mediaImportError}</p>}
-        <MomentsLocationField className="" wrapperClassName="planner-input-icon" icon={<MapPin size={17} />} value={post.location} onChange={(location) => onUpdate({ location })} variant={variant} />
-        {variant.capabilities.visibility && <MomentsSelectField label="谁可以看" className="" value={post.visibility || "公开"} onChange={(visibility) => onUpdate({ visibility })} options={MOMENTS_VISIBILITY_OPTIONS.map((value) => ({ value, label: value }))} />}
+        )}</>),
+            afterImages: mediaImportError ? <p className="editor-validation-message" role="alert">{mediaImportError}</p> : null }}
+        />
         <section className={`editor-tags-panel ${tagPickerOpen ? "is-picker-open" : ""}`} ref={tagPickerRef}>
           <header><span>内容标签</span><small>可多选，自动生成左侧分类</small></header>
           <div className="editor-selected-tags">
@@ -2586,7 +2615,7 @@ export function PlannerDemo({ profile, theme = "light", watermark, onWatermarkCh
   const [selectedId, setSelectedId] = useState(initialData?.selectedId || initialPosts[0].id);
   const [selectedDate, setSelectedDate] = useState(initialData?.selectedDate || today);
   const [draggedId, setDraggedId] = useState("");
-  const [previewImage, setPreviewImage] = useState(null);
+  const imageViewer = useMomentsImageViewer({ onAnnotationChange: updateImageAnnotation });
   const [accountSettingsOpen, setAccountSettingsOpen] = useState(false);
   const [managerMonth, setManagerMonth] = useState(initialData?.managerMonth || today.slice(0, 7));
   const initialScheduledPosts = useMemo(() => initialPosts.map((post) => scheduledPostFromRecord(post, assetById.get(post.assetId))).filter(Boolean), [initialPosts, assetById]);
@@ -2623,7 +2652,21 @@ export function PlannerDemo({ profile, theme = "light", watermark, onWatermarkCh
       };
     }).filter((item) => item.src);
     const index = Math.max(0, items.findIndex((item) => item.src === sourcePath));
-    setPreviewImage({ items, index, ...options, editable: Boolean(targetPost || options.editable) });
+    imageViewer.open(index, items, { ...options, editable: Boolean(targetPost || options.editable) });
+  }
+
+  function updateImageAnnotation(item, index, recipe, options) {
+        const postId = options.postId;
+        if (!postId) return;
+        const targetRecord = posts.find((entry) => entry.id === postId);
+        const target = targetRecord ? editablePostFromRecord(targetRecord, assetById.get(targetRecord.assetId)) : null;
+        if (!target) return;
+        const mediaAnnotations = normalizeMediaAnnotationMap(target.mediaAnnotations, target.images || [], target.assetId || target.id || "asset");
+        const media = target.images?.[index];
+        const mediaId = item?.mediaId || (media ? stableMediaIdentity(media, index, target.assetId || target.id || "asset") : "");
+        if (!mediaId) return;
+        updatePost(postId, { mediaAnnotations: { ...mediaAnnotations, byMediaId: { ...mediaAnnotations.byMediaId, [mediaId]: recipe } } });
+
   }
 
   function plannerSnapshot(overrides = {}) {
@@ -2729,7 +2772,7 @@ export function PlannerDemo({ profile, theme = "light", watermark, onWatermarkCh
     const isPublishedRecord = record?.scheduleSnapshot?.status === "published" || record?.status === "published";
     // Published records support date and image annotation edits independently
     // from the protected content fields.
-    if (!record || (isPublishedRecord && !isDateOnlyPatch && !isAnnotationOnlyPatch)) return;
+    if (!record || (isPublishedRecord && !isDateOnlyPatch && !isAnnotationOnlyPatch)) return false;
     const normalizedPatch = patch?.contentType ? { ...patch, contentType: normalizeContentType(patch.contentType) } : (patch || {});
     const normalizedPatchKeys = Object.keys(normalizedPatch);
     pendingSyncPriorityRef.current = normalizedPatchKeys.length && normalizedPatchKeys.every((key) => key === "text" || key === "copyVariants")
@@ -2738,6 +2781,7 @@ export function PlannerDemo({ profile, theme = "light", watermark, onWatermarkCh
     const assetPatch = Object.fromEntries(Object.entries(normalizedPatch).filter(([key]) => ROOT_ASSET_FIELDS.has(key)));
     const schedulePatch = Object.fromEntries(Object.entries(normalizedPatch).filter(([key]) => !ROOT_ASSET_FIELDS.has(key)));
     const currentAsset = record.assetId ? assets.find((asset) => asset.id === record.assetId) : null;
+    if (record.assetId && Object.keys(assetPatch).length && (!currentAsset || currentAsset.deletedAt || (lockedAssetIds.has(record.assetId) && (Object.hasOwn(assetPatch, "text") || Object.hasOwn(assetPatch, "copyVariants"))))) return false;
     const currentContent = editablePostFromRecord(record, currentAsset);
     const shouldCreateCanonical = !record.assetId
       && Object.keys(assetPatch).length > 0
@@ -2787,6 +2831,7 @@ export function PlannerDemo({ profile, theme = "light", watermark, onWatermarkCh
       setManagerMonth(normalizedPatch.date.slice(0, 7));
       if (normalizedPatch.date > planningEndDate) setPlanningEndDate(normalizedPatch.date);
     }
+    return true;
   }
   function addPublishEvent(type, post, extra = {}) {
     const { assetRecord, ...eventExtra } = extra;
@@ -2884,13 +2929,13 @@ export function PlannerDemo({ profile, theme = "light", watermark, onWatermarkCh
   }
   function updateLibraryAsset(assetId, patch) {
     const existing = assets.find((asset) => asset.id === assetId);
-    if (!existing) return null;
+    if (!existing || existing.deletedAt) return false;
     const lockedMetadataEdit = lockedAssetIds.has(existing.id);
     const allowedPatch = lockedMetadataEdit ? {
       ...(patch.contentType ? { contentType: normalizeContentType(patch.contentType) } : {}),
       ...(patch.tags ? { tags: [...new Set(patch.tags)] } : {}),
     } : patch;
-    if (!Object.keys(allowedPatch).length) return existing;
+    if (!Object.keys(allowedPatch).length) return false;
     const nextAsset = normalizeLibraryAsset(createAssetFromPost({
       ...existing,
       ...allowedPatch,
@@ -3544,30 +3589,15 @@ export function PlannerDemo({ profile, theme = "light", watermark, onWatermarkCh
   const panels = {
     manager: <PublishManager days={days} posts={timelinePosts} monthValue={managerMonth} selectedId={timelinePosts.some((post) => post.id === selected?.id) ? selected.id : ""} selectedDate={selectedDate} planningEndDate={planningEndDate} onSelect={(id) => selectPost(id)} onNew={createPost} onDragStart={setDraggedId} onDrop={dropPost} onToggleStatus={togglePostStatus} onUnschedule={clearPostSchedule} onGoToday={goToToday} onDateSelect={selectDate} onMonthChange={changeManagerMonth} onExtendPlanning={extendPlanning} />,
     preview: <PostPreview post={selected} posts={scheduledPosts} onImageOpen={openImageLightbox} profile={profile} theme={theme} watermark={watermark} onWatermarkChange={onWatermarkChange} onSelectPost={(id) => selectPost(id)} onUpdate={updatePost} onPublish={(id) => submitPost(id)} editable={Boolean(selected && selected.status !== "published" && selected.scheduleSnapshot?.status !== "published" && !(selected.assetId && lockedAssetIds.has(selected.assetId)))} />,
-    editor: <PostEditor post={selected} posts={posts} tags={tags} templates={templates} variant={privateDomainAppManifest.adapters.editor} onUpdate={updatePost} onNew={() => createPost()} onDelete={deleteSelectedPost} onImageOpen={openImageLightbox} onPreparePublish={openPostFolder} onSubmitPost={submitPost} onToggleStatus={togglePostStatus} onCreateTag={createTag} onApplyTemplate={applyTemplate} onSaveTemplate={saveTemplate} locked={Boolean(selected?.assetId && lockedAssetIds.has(selected.assetId))} onDuplicateLocked={() => duplicateLockedPostForEditing(selected?.id)} />,
+    editor: <PostEditor post={selected} posts={posts} tags={tags} templates={templates} variant={privateDomainAppManifest.adapters.editor} onUpdate={updatePost} onFlush={onFlushDataChange} onNew={() => createPost()} onDelete={deleteSelectedPost} onImageOpen={openImageLightbox} onPreparePublish={openPostFolder} onSubmitPost={submitPost} onToggleStatus={togglePostStatus} onCreateTag={createTag} onApplyTemplate={applyTemplate} onSaveTemplate={saveTemplate} locked={Boolean(selected?.assetId && lockedAssetIds.has(selected.assetId))} onDuplicateLocked={() => duplicateLockedPostForEditing(selected?.id)} />,
   };
   return (
     <main className="morrow-product-shell" data-morrow-page={page}>
       {page === "library"
-        ? <ContentLibraryPanel assets={assets} posts={posts} tags={tags} templates={templates} incomingAssetRequest={creationAssetRequest} onIncomingAssetRequestConsumed={onCreationAssetRequestConsumed} onCanonicalAssetSelect={onCanonicalAssetSelect} onDuplicate={duplicateAssetToDate} onBatchSchedule={batchScheduleAssets} onUndoBatchSchedule={undoBatchSchedule} onOpenFolder={prepareLibraryAsset} onMoveToTrash={moveAssetToTrash} onRestoreAsset={restoreAsset} onDeleteAsset={deleteAssetPermanently} onCreateAsset={createLibraryAsset} onUpdateAsset={updateLibraryAsset} onFlush={onFlushDataChange || (async () => true)} syncStatus={syncStatus} syncError={syncError} onCloneAsset={cloneRootAsset} onSetAdStatus={setAdStatus} onCreateTag={createTag} onDeleteTag={deleteTag} onRenameTag={renameTag} onSaveTemplate={saveTemplate} onImageOpen={openImageLightbox} onLocatePublishRecord={locatePublishRecord} onLocateScheduleRecord={locateScheduleRecord} />
+        ? <ContentLibraryPanel assets={assets} posts={posts} tags={tags} templates={templates} incomingAssetRequest={creationAssetRequest} onIncomingAssetRequestConsumed={onCreationAssetRequestConsumed} onCanonicalAssetSelect={onCanonicalAssetSelect} onDuplicate={duplicateAssetToDate} onBatchSchedule={batchScheduleAssets} onUndoBatchSchedule={undoBatchSchedule} onOpenFolder={prepareLibraryAsset} onMoveToTrash={moveAssetToTrash} onRestoreAsset={restoreAsset} onDeleteAsset={deleteAssetPermanently} onCreateAsset={createLibraryAsset} onUpdateAsset={updateLibraryAsset} onFlush={onFlushDataChange} syncStatus={syncStatus} syncError={syncError} onCloneAsset={cloneRootAsset} onSetAdStatus={setAdStatus} onCreateTag={createTag} onDeleteTag={deleteTag} onRenameTag={renameTag} onSaveTemplate={saveTemplate} onImageOpen={openImageLightbox} onLocatePublishRecord={locatePublishRecord} onLocateScheduleRecord={locateScheduleRecord} />
         : <SortableWorkspace config={privateDomainWorkspaceLayout} modules={panels} className="planner-workspace sketch-layout" />}
       {accountSettingsOpen && <div className="planner-library-overlay"><AccountSettingsPanel profile={profile} onClose={() => setAccountSettingsOpen(false)} onUpdateProfile={onUpdateProfile} onUploadProfileImage={onUploadProfileImage} onRecropProfileImage={onRecropProfileImage} /></div>}
-      <PlannerImagePreview value={previewImage} onClose={() => setPreviewImage(null)} onIndexChange={(index) => setPreviewImage((current) => current ? { ...current, index } : current)} onAnnotationChange={(item, index, recipe) => {
-        const postId = previewImage?.postId;
-        if (!postId) return;
-        const targetRecord = posts.find((entry) => entry.id === postId);
-        const target = targetRecord ? editablePostFromRecord(targetRecord, assetById.get(targetRecord.assetId)) : null;
-        if (!target) return;
-        const mediaAnnotations = normalizeMediaAnnotationMap(target.mediaAnnotations, target.images || [], target.assetId || target.id || "asset");
-        const media = target.images?.[index];
-        const mediaId = item?.mediaId || (media ? stableMediaIdentity(media, index, target.assetId || target.id || "asset") : "");
-        if (!mediaId) return;
-        setPreviewImage((currentPreview) => currentPreview ? {
-          ...currentPreview,
-          items: currentPreview.items.map((entry, entryIndex) => entryIndex === index && entry && typeof entry === "object" ? { ...entry, annotation: recipe } : entry),
-        } : currentPreview);
-        updatePost(postId, { mediaAnnotations: { ...mediaAnnotations, byMediaId: { ...mediaAnnotations.byMediaId, [mediaId]: recipe } } });
-      }} />
+      {imageViewer.element}
     </main>
   );
 }

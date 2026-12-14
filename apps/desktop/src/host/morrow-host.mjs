@@ -23,11 +23,16 @@ import { stableDesktopBatteryFallback } from "./system-status.mjs";
 import {
   libraryMasterRef,
   libraryThumbnailRef,
+  libraryLiveVideoRef,
+  detectEagleFileProvenance,
+  renderLibraryImagePreview,
   resolveLibraryAssetPath,
   storeLibraryImageBuffer,
 } from "../modules/shared/media/library-image-store.mjs";
+import { serveMediaFile } from "../modules/shared/media/serve-media.mjs";
 import { creationLibraryAssetHash } from "../modules/shared/media/creation-asset-transfer.mjs";
 import { normalizeMediaAnnotationMap, pruneMediaAnnotationMap, stableMediaIdentity } from "../modules/shared/media-annotation/index.mjs";
+import { mergeConcurrentValue } from "../modules/shared/persistence/concurrent-merge.mjs";
 import mediaAnnotationNode from "../modules/shared/media-annotation/quad-node.cjs";
 const { renderMediaAnnotationBuffer } = mediaAnnotationNode;
 import {
@@ -65,7 +70,7 @@ const packagedNativeFinderSidebarBinary = path.join(applicationRoot, "native", "
 const nativeRuntimeDirectory = path.join(morrowDataRoot, ".runtime");
 const nativePickerBinary = path.join(nativeRuntimeDirectory, "morrow-image-picker");
 const nativeFinderSidebarBinary = path.join(nativeRuntimeDirectory, "morrow-finder-sidebar");
-const imageExtensions = new Set([".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif", ".heic", ".heif"]);
+const imageExtensions = new Set([".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif", ".heic", ".heif", ".livp", ".libp"]);
 const videoExtensions = new Set([".mp4", ".mov", ".m4v", ".webm", ".ogv"]);
 const watermarkImageExtensions = new Set([".jpg", ".jpeg", ".png", ".webp", ".svg"]);
 const rootAssetFields = ["contentType", "text", "images", "location", "visibility", "tags", "mediaAnnotations", "assetModel", "imageSetId", "adStatus", "copyVariants"];
@@ -184,14 +189,16 @@ async function siblingLibraryCandidates(directory) {
 
 async function writeActiveLibrarySettings() {
   await fs.mkdir(morrowDataRoot, { recursive: true });
-  await fs.writeFile(settingsFile, JSON.stringify({
+  // Creation Host reads this pointer independently while saves are running.
+  // Replace it atomically so readers never observe a truncated JSON file.
+  await writeJsonAtomic(settingsFile, {
     activeLibrary: activeLibraryDirectory,
     activeLibraryId: activeLibraryIdentity.libraryId,
     activeLibraryCreatedAt: activeLibraryIdentity.createdAt,
     activeLibraryInode: activeLibraryIdentity.inode,
     activeLibraryRevision: activeLibraryIdentity.revision,
     updatedAt: new Date().toISOString(),
-  }, null, 2), "utf8");
+  });
 }
 
 async function ensureLibraryIdentity(directory, name = "") {
@@ -388,6 +395,9 @@ async function readJsonRequest(request) {
   const configuredLimit = Number(process.env.MORROW_MAX_JSON_REQUEST_BYTES);
   const requestLimit = Number.isFinite(configuredLimit) && configuredLimit > 0
     ? configuredLimit
+    // Normal saves send only the current state. Legacy inline images are
+    // normalized when a Library is opened, so conflict retries stay within
+    // this bounded request limit as well.
     : 120 * 1024 * 1024;
   for await (const chunk of request) {
     size += chunk.length;
@@ -445,14 +455,85 @@ function canonicalMediaHash(fileName = "") {
   return path.basename(String(fileName || "")).match(/^([a-f0-9]{64})\.jpg$/)?.[1] || "";
 }
 
-async function mediaOriginalPath(fileName) {
+async function mediaOriginalPath(fileName, directory = activeLibraryDirectory) {
   const safeFileName = path.basename(fileName);
   const hash = canonicalMediaHash(safeFileName);
-  if (hash && isStructuredLibrary(activeLibraryDirectory)) {
-    const canonical = resolveLibraryAssetPath(activeLibraryDirectory, libraryMasterRef(hash));
+  if (hash && isStructuredLibrary(directory)) {
+    const canonical = resolveLibraryAssetPath(directory, libraryMasterRef(hash));
     if (await fs.stat(canonical).then((stat) => stat.isFile()).catch(() => false)) return canonical;
   }
-  return libraryPath("originals", safeFileName);
+  return libraryPathFor(directory, "originals", safeFileName);
+}
+
+async function mediaLibraryDirectory() {
+  if (activeLibraryDirectory) return activeLibraryDirectory;
+  const settings = await fs.readFile(settingsFile, "utf8").then(JSON.parse).catch(() => null);
+  if (!settings?.activeLibrary) throw new Error("请先打开 MORROW 资源库");
+  const configured = validateLibraryDirectory(settings.activeLibrary);
+  const recovered = await recoverConfiguredLibrary(settings, configured);
+  if (!recovered) throw new Error("当前 Library 已被移动，请重新打开资源库");
+  return recovered.directory;
+}
+
+async function existingMediaFile(candidate, directory = "") {
+  let resolved;
+  try {
+    resolved = await fs.realpath(candidate);
+    const stat = await fs.stat(resolved);
+    if (!stat.isFile() || !imageExtensions.has(path.extname(resolved).toLowerCase())) throw new Error("invalid-media");
+  } catch {
+    throw new Error("图片原文件不存在、已被移动或格式不受支持");
+  }
+  if (directory) {
+    const root = await fs.realpath(directory);
+    if (!resolved.startsWith(`${root}${path.sep}`)) throw new Error("图片文件不在当前 MORROW Library 内");
+  }
+  return resolved;
+}
+
+// Resolve existing media only. Revealing a file never imports or generates it.
+export async function resolveMorrowMediaFile(source) {
+  if (typeof source !== "string" || !source.trim()) throw new Error("图片来源为空，无法在访达中显示");
+  const value = source.trim();
+  if (value.startsWith("file:")) {
+    let filePath;
+    try { filePath = fileURLToPath(value); } catch { throw new Error("图片本地文件地址无效"); }
+    return existingMediaFile(filePath);
+  }
+  const portableHash = creationLibraryAssetHash(value);
+  let pathname = value;
+  if (/^https?:/i.test(value)) {
+    let url;
+    try { url = new URL(value); } catch { throw new Error("图片地址无效"); }
+    if (url.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)) {
+      throw new Error("这张图片没有可定位的本地文件，请先导入 MORROW 资源库");
+    }
+    pathname = url.pathname;
+  } else if (value.startsWith("/api/")) {
+    pathname = value.split(/[?#]/, 1)[0];
+  }
+  const managed = pathname.match(/^\/api\/morrow\/(?:media|thumbnail)\/([^/]+)$/);
+  const creation = pathname.match(/^\/api\/morrow\/creation\/library-assets\/[a-f0-9]{32}\/(?:master|thumbnail)\/([a-f0-9]{64})$/);
+  if (portableHash || managed || creation) {
+    const directory = await mediaLibraryDirectory();
+    let filePath;
+    if (creation) {
+      const { resolveCreationLibraryMediaFile } = await import("../modules/creation-studio/host/creation-host.mjs");
+      filePath = await resolveCreationLibraryMediaFile(pathname);
+    } else if (portableHash) {
+      if (!isStructuredLibrary(directory)) throw new Error("当前 Library 不支持这张模拟器图片");
+      filePath = resolveLibraryAssetPath(directory, libraryMasterRef(portableHash));
+    } else {
+      let fileName;
+      try { fileName = decodeURIComponent(managed[1]); } catch { throw new Error("图片文件地址无效"); }
+      if (!fileName || path.basename(fileName) !== fileName || /[\\\0]/.test(fileName)) throw new Error("图片文件地址无效");
+      filePath = await mediaOriginalPath(fileName, directory);
+    }
+    return existingMediaFile(filePath, directory);
+  }
+  if (value.startsWith("/api/") || /^https?:/i.test(value)) throw new Error("这张图片没有可定位的 MORROW 本地文件");
+  if (path.isAbsolute(value)) return existingMediaFile(value);
+  throw new Error("这张图片没有可定位的本地文件，请先导入 MORROW 资源库");
 }
 
 async function mediaThumbnailPath(fileName) {
@@ -511,8 +592,8 @@ async function localImagePath(source = "") {
 }
 
 async function readImageSource(source = "") {
-  const value = String(source || "").trim();
-  const creationLibraryHash = creationLibraryAssetHash(value);
+  const value = String(typeof source === "object" ? source?.src || source?.thumbSrc || "" : source || "").trim();
+  const creationLibraryHash = creationLibraryAssetHash(value) || value.match(/^\/api\/morrow\/creation\/library-assets\/[a-f0-9]{32}\/(?:master|thumbnail)\/([a-f0-9]{64})$/)?.[1];
   if (creationLibraryHash) {
     if (!isStructuredLibrary(activeLibraryDirectory)) throw new Error("当前 Library 不支持模拟器图片交接");
     const filePath = resolveLibraryAssetPath(activeLibraryDirectory, libraryMasterRef(creationLibraryHash));
@@ -608,13 +689,14 @@ async function storeImage(source) {
   const image = await readImageSource(source);
   if (image.storedFile) return image.storedFile;
   if (isStructuredLibrary(activeLibraryDirectory)) {
-    const asset = await storeLibraryImageBuffer({ libraryDirectory: activeLibraryDirectory, buffer: image.buffer, kind: "content" });
+    const asset = await storeLibraryImageBuffer({ libraryDirectory: activeLibraryDirectory, buffer: await imageSourceBuffer(image), kind: "content" });
     return `${asset.hash}.jpg`;
   }
-  const hash = crypto.createHash("sha256").update(image.buffer).digest("hex");
+  const buffer = await imageSourceBuffer(image);
+  const hash = crypto.createHash("sha256").update(buffer).digest("hex");
   const fileName = `${hash}${image.extension}`;
   const filePath = libraryPath("originals", fileName);
-  try { await fs.access(filePath); } catch { await fs.writeFile(filePath, image.buffer); }
+  try { await fs.access(filePath); } catch { await fs.writeFile(filePath, buffer); }
   return fileName;
 }
 
@@ -633,6 +715,32 @@ async function storeVideo(source) {
 
 async function storeMedia(value) {
   const source = typeof value === "string" ? value : value?.src || value?.thumbSrc || "";
+  const sourceName = String(value?.name || value?.sourceName || source).split(/[?#]/, 1)[0];
+  const livePackage = /\.(livp|libp)$/i.test(sourceName);
+  if (livePackage && !value?.livePhoto) {
+    if (!isStructuredLibrary(activeLibraryDirectory)) throw new Error("请在资源库管理中打开 .library 后导入 Live 照片");
+    // Registered macOS file types can supply a custom MIME for LIVP. The
+    // extension and validated package contents, not that MIME, identify it.
+    const data = String(source).match(/^data:(?:[a-zA-Z0-9.+-]+\/[a-zA-Z0-9.+-]+)?;base64,([a-zA-Z0-9+/=\s]+)$/);
+    const sourcePath = data ? "" : await localImagePath(source);
+    if (!data && !sourcePath) throw new Error("Live 原包无法读取，请重新选择文件");
+    const buffer = data ? Buffer.from(data[1], "base64") : await fs.readFile(sourcePath);
+    const external = detectEagleFileProvenance(sourcePath);
+    const asset = await storeLibraryImageBuffer({ libraryDirectory: activeLibraryDirectory, buffer, kind: "content", preserveOriginal: !external,
+      originalDescriptor: external ? { storage: "external", ...external } : null,
+      provenance: { sourceId: "morrow.media-import.v1", ...external, sourcePath, sourceName: path.basename(sourceName) } });
+    return { id: value?.id || crypto.randomUUID(), name: path.basename(sourceName), assetId: asset.assetId, hash: asset.hash, original: asset.original, mediaType: "live-photo",
+      src: `/api/morrow/media/${asset.hash}.jpg`, thumbSrc: `/api/morrow/thumbnail/${asset.hash}.jpg`,
+      livePhoto: { ...asset.livePhoto, video: { ...asset.livePhoto.video, src: `/api/morrow/live-photo/${asset.livePhoto.video.hash}` } } };
+  }
+  if (value?.livePhoto) {
+    const hash = String(value.livePhoto?.video?.hash || "");
+    if (!/^[a-f0-9]{64}$/.test(hash)) throw new Error("Live 动态内容引用无效");
+    await fs.access(resolveLibraryAssetPath(activeLibraryDirectory, libraryLiveVideoRef(hash)));
+    const storedFile = await storeImage(source);
+    return { ...value, src: `/api/morrow/media/${storedFile}`, thumbSrc: `/api/morrow/thumbnail/${storedFile}`, mediaType: "live-photo",
+      livePhoto: { ...value.livePhoto, video: { ...value.livePhoto.video, src: `/api/morrow/live-photo/${hash}` } } };
+  }
   const isVideo = typeof value === "object" ? value?.mediaType === "video" || String(value?.mimeType || "").startsWith("video/") : /\.(?:mp4|mov|m4v|webm|ogv)(?:[?#].*)?$/i.test(source);
   if (!isVideo) return `/api/morrow/media/${await storeImage(source)}`;
   const fileName = await storeVideo(source);
@@ -643,8 +751,7 @@ async function importCreationAssetImages(images = []) {
   await ensureLibrary();
   const imported = [];
   for (const source of Array.isArray(images) ? images.slice(0, 9) : []) {
-    const storedFile = await storeImage(source);
-    imported.push(`/api/morrow/media/${storedFile}`);
+    imported.push(await storeMedia(source));
   }
   return imported;
 }
@@ -855,7 +962,7 @@ async function importLocalImages(paths = [], limit = 9) {
   const imagePaths = [];
   for (const filePath of uniquePaths) imagePaths.push(await resolveImageBrowserPath(filePath, "file"));
   const images = [];
-  for (const filePath of imagePaths) images.push(`/api/morrow/media/${await storeImage(filePath)}`);
+  for (const filePath of imagePaths) images.push(await storeMedia(filePath));
   await rememberImagePickerDirectory(imagePaths);
   return { images };
 }
@@ -879,7 +986,7 @@ async function pickLocalImages(limit = 9) {
   await rememberImagePickerDirectory(selectedPaths);
   const imagePaths = selectedPaths.filter((filePath) => imageExtensions.has(path.extname(filePath).toLowerCase())).slice(0, safeLimit);
   const images = [];
-  for (const filePath of imagePaths) images.push(`/api/morrow/media/${await storeImage(filePath)}`);
+  for (const filePath of imagePaths) images.push(await storeMedia(filePath));
   return {
     canceled: false,
     images,
@@ -981,6 +1088,10 @@ async function normalizeProfile(profile = {}) {
   for (const key of ["avatar", "avatarOriginal", "cover", "coverOriginal"]) {
     if (!normalized[key]) continue;
     normalized[key] = `/api/morrow/media/${await storeImage(normalized[key])}`;
+    const sourceMeta = normalized[`${key}Source`];
+    if (/^[a-f0-9]{64}$/.test(String(sourceMeta?.livePhoto?.video?.hash || ""))) {
+      normalized[`${key}Source`] = { ...sourceMeta, livePhoto: { ...sourceMeta.livePhoto, video: { ...sourceMeta.livePhoto.video, src: `/api/morrow/live-photo/${sourceMeta.livePhoto.video.hash}` } } };
+    }
   }
   return normalized;
 }
@@ -1014,10 +1125,10 @@ function eventSnapshot(post = {}, asset = {}) {
   };
 }
 
-function normalizePublishEvents(events, posts, assets) {
+async function normalizePublishEvents(events, posts, assets) {
   const postsById = new Map(posts.map((post) => [post.id, post]));
   const assetsById = new Map(assets.map((asset) => [asset.id, asset]));
-  return (Array.isArray(events) ? events : []).flatMap((event) => {
+  const normalized = (Array.isArray(events) ? events : []).flatMap((event) => {
     const post = event.postId ? postsById.get(event.postId) : null;
     const asset = event.assetId ? assetsById.get(event.assetId) : null;
     const globalEvent = !event.postId && !event.assetId;
@@ -1034,6 +1145,13 @@ function normalizePublishEvents(events, posts, assets) {
       orphaned: Boolean(!globalEvent && (missingPost || missingAsset)),
     }];
   });
+  return Promise.all(normalized.map(async (event) => ({
+    ...event,
+    // Historical publish snapshots may still contain inline data URLs even
+    // after posts/assets have been normalized. Store those originals once and
+    // persist only stable Library media references in the JSON record.
+    snapshot: await normalizeImages(event.snapshot || {}),
+  })));
 }
 
 function eventReferencesRemovedRecords(event, removedAssetIds, removedPostIds) {
@@ -1049,7 +1167,7 @@ function collectMediaFileNames(values = []) {
     .filter((value) => imageExtensions.has(path.extname(value).toLowerCase())));
 }
 
-async function normalizeLibraryState(state = {}) {
+async function normalizeLibraryState(state = {}, { normalizeHistory = true } = {}) {
   const sourcePosts = Array.isArray(state?.planner?.posts) ? state.planner.posts : [];
   const sourceAssets = Array.isArray(state?.planner?.assets) ? state.planner.assets : [];
   const templates = Array.isArray(state?.planner?.templates) ? state.planner.templates : [];
@@ -1073,7 +1191,13 @@ async function normalizeLibraryState(state = {}) {
       return normalizedAsset;
     });
   const normalizedTemplates = await Promise.all(templates.map(normalizeImages));
-  const publishEvents = normalizePublishEvents(sourcePublishEvents, normalizedPosts, normalizedAssets);
+  // Historical publish snapshots may still contain large inline images. Keep
+  // those bytes unchanged during normal saves so an SMB index lock on another
+  // device cannot block or fail an otherwise unrelated edit. History media
+  // migration is deliberately outside the automatic save path.
+  const publishEvents = normalizeHistory
+    ? await normalizePublishEvents(sourcePublishEvents, normalizedPosts, normalizedAssets)
+    : sourcePublishEvents;
   return {
     ...state,
     profile: await normalizeProfile(state.profile || {}),
@@ -1089,24 +1213,29 @@ async function normalizeLibraryState(state = {}) {
 
 async function readLibraryState() {
   await ensureLibrary();
-  try {
-    const state = JSON.parse(await fs.readFile(libraryPath("records", "library.json"), "utf8"));
-    const assets = Array.isArray(state?.planner?.assets) ? state.planner.assets : [];
-    const { retainedAssets, purgedIds } = purgeExpiredAssetRecords(assets);
-    if (!purgedIds.size) return state;
-    const sourcePosts = Array.isArray(state?.planner?.posts) ? state.planner.posts : [];
-    const purgedPostIds = new Set(sourcePosts.filter((post) => purgedIds.has(post.assetId)).map((post) => post.id));
-    const posts = sourcePosts.filter((post) => !purgedIds.has(post.assetId));
-    const publishEvents = Array.isArray(state?.planner?.publishEvents)
-      ? state.planner.publishEvents.filter((event) => !eventReferencesRemovedRecords(event, purgedIds, purgedPostIds))
-      : [];
-    return saveLibraryState({
-      ...state,
-      planner: { ...(state.planner || {}), assets: retainedAssets, posts, publishEvents },
-    });
-  } catch {
-    return null;
+  // Reading a Library must never synchronously rewrite historical media. Older
+  // Libraries can contain large inline images in publish-history snapshots;
+  // migrating those images over SMB can take minutes or fail while another
+  // device is indexing the same Library. Return the verified record first so
+  // the renderer shows the user's existing content. The normal save path still
+  // normalizes inline media before it writes a new revision.
+  const state = JSON.parse(await fs.readFile(libraryPath("records", "library.json"), "utf8"));
+  if (!state || typeof state !== "object" || !state.planner || typeof state.planner !== "object") {
+    throw new Error("当前 Library 内容格式无效，未加载任何空白内容");
   }
+  const assets = Array.isArray(state.planner.assets) ? state.planner.assets : [];
+  const { retainedAssets, purgedIds } = purgeExpiredAssetRecords(assets);
+  if (!purgedIds.size) return state;
+  const sourcePosts = Array.isArray(state.planner.posts) ? state.planner.posts : [];
+  const purgedPostIds = new Set(sourcePosts.filter((post) => purgedIds.has(post.assetId)).map((post) => post.id));
+  const posts = sourcePosts.filter((post) => !purgedIds.has(post.assetId));
+  const publishEvents = Array.isArray(state.planner.publishEvents)
+    ? state.planner.publishEvents.filter((event) => !eventReferencesRemovedRecords(event, purgedIds, purgedPostIds))
+    : [];
+  return saveLibraryState({
+    ...state,
+    planner: { ...state.planner, assets: retainedAssets, posts, publishEvents },
+  });
 }
 
 async function backupLibraryRecord() {
@@ -1129,6 +1258,36 @@ async function writeJsonAtomic(filePath, value) {
   const temporaryFile = `${filePath}.next-${process.pid}-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`;
   await fs.writeFile(temporaryFile, JSON.stringify(value, null, 2), "utf8");
   await fs.rename(temporaryFile, filePath);
+}
+
+const libraryWriteLockTtlMs = 30 * 60 * 1000;
+const libraryWriteLockWaitMs = 30 * 1000;
+
+async function withLibraryWriteLock(task) {
+  const lockDirectory = libraryPath("locks", "library-save.lock");
+  await fs.mkdir(path.dirname(lockDirectory), { recursive: true });
+  const deadline = Date.now() + libraryWriteLockWaitMs;
+  while (true) {
+    try {
+      await fs.mkdir(lockDirectory);
+      await fs.writeFile(path.join(lockDirectory, "owner.json"), JSON.stringify({ pid: process.pid, at: new Date().toISOString() }), "utf8");
+      break;
+    } catch (error) {
+      if (error?.code !== "EEXIST") throw error;
+      const lockStat = await fs.stat(lockDirectory).catch(() => null);
+      if (lockStat && Date.now() - lockStat.mtimeMs > libraryWriteLockTtlMs) {
+        await fs.rm(lockDirectory, { recursive: true, force: true });
+        continue;
+      }
+      if (Date.now() >= deadline) throw new Error("Library 正在由另一台电脑保存，请稍后重试");
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    }
+  }
+  try {
+    return await task();
+  } finally {
+    await fs.rm(lockDirectory, { recursive: true, force: true }).catch(() => {});
+  }
 }
 
 function collectReferencedMedia(value, references = new Set()) {
@@ -1297,39 +1456,50 @@ async function createManualBackup() {
   return { directory: backupDirectory };
 }
 
-async function saveLibraryState(state, expectedRevision) {
+async function saveLibraryState(state, expectedRevision, baseState) {
   await ensureLibrary();
-  // Validate before touching records. A failed cross-computer save must be a
-  // no-op, rather than an error after the other person's data was overwritten.
-  const manifest = JSON.parse(await fs.readFile(libraryPath("manifest.json"), "utf8"));
-  const currentRevision = Math.max(0, Number(manifest.revision || 0));
-  if (Number.isFinite(Number(expectedRevision)) && Number(expectedRevision) !== currentRevision) {
-    throw new Error("这个 Library 已被另一台电脑更新。为避免覆盖对方内容，请重新打开后再保存。");
-  }
-  const forcePurgeMedia = collectMediaFileNames(state?.planner?.purgeMediaFiles || []);
-  const normalized = await normalizeLibraryState(state);
-  await backupLibraryRecord();
-  const savedAt = new Date().toISOString();
-  const record = { ...normalized, savedAt };
-  await writeJsonAtomic(libraryPath("records", "library.json"), record);
-  await writeJsonAtomic(libraryPath("publish-history", "events.json"), record.planner?.publishEvents || []);
-  const nextRevision = currentRevision + 1;
-  await writeJsonAtomic(libraryPath("manifest.json"), { ...manifest, updatedAt: savedAt, revision: nextRevision });
-  activeLibraryIdentity = { ...activeLibraryIdentity, revision: nextRevision };
-  if (isStructuredLibrary(activeLibraryDirectory)) {
-    await fs.appendFile(libraryPath("records", "operation-log.ndjson"), `${JSON.stringify({ type: "library-save", revision: nextRevision, at: savedAt, libraryId: activeLibraryIdentity.libraryId })}\n`, "utf8");
-  }
-  await maintainMediaRetention(record, forcePurgeMedia);
-  return record;
+  return withLibraryWriteLock(async () => {
+    // Read the manifest and record only after acquiring the cross-process lock.
+    // This serializes two computers writing the same NAS Library while still
+    // allowing stale sessions to merge unrelated changes.
+    const manifest = JSON.parse(await fs.readFile(libraryPath("manifest.json"), "utf8"));
+    const currentRevision = Math.max(0, Number(manifest.revision || 0));
+    const currentState = JSON.parse(await fs.readFile(libraryPath("records", "library.json"), "utf8").catch(() => "{}"));
+    let nextState = state;
+    if (Number.isFinite(Number(expectedRevision)) && Number(expectedRevision) !== currentRevision) {
+      if (!baseState || typeof baseState !== "object") {
+        const error = new Error("这个 Library 已被另一台电脑更新。请使用基线重试保存，或重新加载最新版本。");
+        error.status = 409;
+        error.code = "LIBRARY_REVISION_CONFLICT";
+        throw error;
+      }
+      nextState = mergeConcurrentValue(baseState, currentState, state);
+    }
+    const forcePurgeMedia = collectMediaFileNames(nextState?.planner?.purgeMediaFiles || []);
+    const normalized = await normalizeLibraryState(nextState, { normalizeHistory: false });
+    await backupLibraryRecord();
+    const savedAt = new Date().toISOString();
+    const record = { ...normalized, savedAt };
+    await writeJsonAtomic(libraryPath("records", "library.json"), record);
+    await writeJsonAtomic(libraryPath("publish-history", "events.json"), record.planner?.publishEvents || []);
+    const nextRevision = currentRevision + 1;
+    await writeJsonAtomic(libraryPath("manifest.json"), { ...manifest, updatedAt: savedAt, revision: nextRevision });
+    activeLibraryIdentity = { ...activeLibraryIdentity, revision: nextRevision };
+    if (isStructuredLibrary(activeLibraryDirectory)) {
+      await fs.appendFile(libraryPath("records", "operation-log.ndjson"), `${JSON.stringify({ type: "library-save", revision: nextRevision, at: savedAt, libraryId: activeLibraryIdentity.libraryId, merge: Boolean(baseState && Number(expectedRevision) !== currentRevision) })}\n`, "utf8");
+    }
+    await maintainMediaRetention(record, forcePurgeMedia);
+    return record;
+  });
 }
 
-function enqueueLibrarySave(state, sessionId, expectedRevision) {
+function enqueueLibrarySave(state, sessionId, expectedRevision, baseState) {
   const targetDirectory = activeLibraryDirectory;
   const targetSessionId = activeLibrarySessionId;
   if (!sessionId || sessionId !== targetSessionId) throw new Error("Library 已切换，这次旧会话保存已取消");
   const queued = librarySaveQueue.then(async () => {
     if (activeLibraryDirectory !== targetDirectory || activeLibrarySessionId !== targetSessionId) throw new Error("Library 已切换，这次旧会话保存已取消");
-    return saveLibraryState(state, expectedRevision);
+    return saveLibraryState(state, expectedRevision, baseState);
   });
   librarySaveQueue = queued.catch(() => {});
   return queued;
@@ -1507,17 +1677,19 @@ async function replacePublishStaging(payload = {}, reveal = false, onProgress = 
       }) || hasPrivacy || hasText;
 
       if (!requiresTransform) {
-        const outputExtension = String(image.extension || ".jpg").toLowerCase();
+        const sourceOriginal = imageValue?.livePhoto ? await (await import("../modules/creation-studio/host/creation-host.mjs")).resolveCreationOriginal(imageValue) : null;
+        const outputExtension = String(sourceOriginal?.extension || image.extension || ".jpg").toLowerCase();
         const fileName = `${String(index + 1).padStart(2, "0")}${outputExtension}`;
         const outputPath = path.join(nextDirectory, fileName);
         const writeStartedAt = performance.now();
-        if (image.filePath) await fs.copyFile(image.filePath, outputPath);
+        if (sourceOriginal?.filePath) await fs.copyFile(sourceOriginal.filePath, outputPath);
+        else if (image.filePath) await fs.copyFile(image.filePath, outputPath);
         else await fs.writeFile(outputPath, image.buffer);
         stageTimings.writeMs += performance.now() - writeStartedAt;
         return {
           fileName,
-          sourceBytes,
-          outputBytes: sourceBytes,
+          sourceBytes: sourceOriginal?.bytes || sourceBytes,
+          outputBytes: sourceOriginal?.bytes || sourceBytes,
           transformed: false,
           width: 0,
           height: 0,
@@ -1800,7 +1972,7 @@ export function createMorrowApiMiddleware({ licenseService: injectedLicenseServi
           if (request.method === "POST" && pathname === "/api/morrow/library-save") {
             const payload = await readJsonRequest(request);
             await ensureLibrary();
-            return sendJson(response, 200, activeLibraryResponse(await enqueueLibrarySave(payload.state || {}, payload.sessionId, payload.expectedRevision)));
+            return sendJson(response, 200, activeLibraryResponse(await enqueueLibrarySave(payload.state || {}, payload.sessionId, payload.expectedRevision, payload.baseState)));
           }
           if (request.method === "POST" && pathname === "/api/morrow/creation-asset-import") {
             const payload = await readJsonRequest(request);
@@ -1819,9 +1991,11 @@ export function createMorrowApiMiddleware({ licenseService: injectedLicenseServi
           }
           if (request.method === "GET" && pathname === "/api/morrow/file-preview") {
             const filePath = await resolveImageBrowserPath(requestUrl.searchParams.get("path"), "file");
-            const buffer = await fs.readFile(filePath);
+            const original = await fs.readFile(filePath);
+            const isLive = /\.(livp|libp)$/i.test(filePath);
+            const buffer = isLive ? await renderLibraryImagePreview(original) : original;
             response.statusCode = 200;
-            response.setHeader("Content-Type", imageContentType(filePath));
+            response.setHeader("Content-Type", isLive ? "image/jpeg" : imageContentType(filePath));
             response.setHeader("Cache-Control", "private, max-age=300");
             response.end(buffer);
             return;
@@ -1835,6 +2009,13 @@ export function createMorrowApiMiddleware({ licenseService: injectedLicenseServi
             response.setHeader("Content-Type", imageContentType(fileName));
             response.setHeader("Cache-Control", "public, max-age=31536000, immutable");
             response.end(buffer);
+            return;
+          }
+          if (request.method === "GET" && pathname.startsWith("/api/morrow/live-photo/")) {
+            await resolveActiveLibraryRename();
+            const hash = pathname.slice("/api/morrow/live-photo/".length);
+            if (!/^[a-f0-9]{64}$/.test(hash)) throw new Error("Live 动态内容引用无效");
+            await serveMediaFile(request, response, resolveLibraryAssetPath(activeLibraryDirectory, libraryLiveVideoRef(hash)), "video/mp4");
             return;
           }
           if (request.method === "GET" && pathname.startsWith("/api/morrow/video/")) {
@@ -1878,6 +2059,9 @@ export function createMorrowApiMiddleware({ licenseService: injectedLicenseServi
         } catch (error) {
           if (error.code === "MORROW_LICENSE_INVALID" || error.status === 423) {
             return sendJson(response, 423, { error: error.message || "MORROW 授权已失效", license: error.license });
+          }
+          if (error.code === "LIBRARY_REVISION_CONFLICT" || error.status === 409) {
+            return sendJson(response, 409, { error: error.message || "Library 版本冲突", code: error.code || "LIBRARY_REVISION_CONFLICT" });
           }
           sendJson(response, 500, { error: error.message || "MORROW 本地服务失败" });
         }

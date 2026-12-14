@@ -9,7 +9,7 @@ assert.ok(process.argv[2], "请传入朋友圈主页完整长图 JPG 路径");
 const expectedCounts = [4, 2, 4, 6, 3, 6, 6, 3, 4, 2, 6, 9];
 const { data, info } = await sharp(imagePath).raw().toBuffer({ resolveWithObject: true });
 assert.equal(info.width, 1290, "完整长图必须保持 430px 标准画布的 3 倍宽度");
-assert.ok(info.height >= 5900, "12 条白瓜首页长图高度不得被截断");
+assert.ok(info.height >= 5900, "12 条示例甲首页长图高度不得被截断");
 
 const phoneLayoutWidth = 390;
 const outputScale = info.width / phoneLayoutWidth;
@@ -134,7 +134,7 @@ expectedCounts.forEach((count, postIndex) => {
   });
 });
 
-assert.equal(results.length, expectedTotal, "长图必须逐格审核白瓜的 55 张图片");
+assert.equal(results.length, expectedTotal, "长图必须逐格审核示例甲的 55 张图片");
 const blankTiles = results.filter(({ range, deviation }) => range < 14 && deviation < 3);
 assert.deepEqual(blankTiles, [], `完整长图仍包含灰白图片格：${JSON.stringify(blankTiles)}`);
 

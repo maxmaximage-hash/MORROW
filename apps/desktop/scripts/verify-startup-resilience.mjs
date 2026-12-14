@@ -31,7 +31,7 @@ async function runOnce(index) {
   await fs.mkdir(dataRoot, { recursive: true });
   // Deliberately unreachable Library: the desktop shell must still start.
   await fs.writeFile(path.join(dataRoot, ".morrow-settings.json"), JSON.stringify({
-    activeLibrary: path.join(sandbox, "unavailable", "白瓜.library"),
+    activeLibrary: path.join(sandbox, "unavailable", "示例甲.library"),
     activeLibraryId: "test-library",
   }), "utf8");
   const child = spawn(electron, ["."], {

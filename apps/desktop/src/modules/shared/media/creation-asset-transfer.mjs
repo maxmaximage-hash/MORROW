@@ -21,7 +21,18 @@ export function creationAssetTransferReference(image) {
 
 export function creationAssetTransferReferences(images) {
   return (Array.isArray(images) ? images : [])
-    .map(creationAssetTransferReference)
+    .map((image) => {
+      const src = creationAssetTransferReference(image);
+      if (!src) return null;
+      // Keep the package identity and motion derivative when sharing a Live
+      // Photo with the content library or planner. Preview session URLs expire.
+      if (image && typeof image === "object" && image.livePhoto?.video) {
+        const { src: ignoredVideoSrc, ...video } = image.livePhoto.video;
+        const { thumbSrc, ...source } = image;
+        return { ...source, src, mediaType: "live-photo", livePhoto: { ...image.livePhoto, video } };
+      }
+      return src;
+    })
     .filter(Boolean);
 }
 

@@ -36,7 +36,11 @@ function bridgeFixture(requireValidLicense) {
   vm.runInNewContext(bridgeSource, context, { filename: "creation-desktop.cjs" });
   context.module.exports.registerCreationDesktopBridge({
     baseUrl: "http://127.0.0.1:1/", getMainWindow: () => mainWindow, requireValidLicense,
-    creationHost: { getCreationHostPaths: async () => { calls.push(["paths"]); return { projectLibraryDirectory: "/mock" }; } },
+    creationHost: {
+      getCreationHostPaths: async () => { calls.push(["paths"]); return { projectLibraryDirectory: "/mock" }; },
+      abortCreationDelivery: async (sessionId) => { calls.push(["abortDelivery", sessionId]); return { canceled: true }; },
+      inspectCreationOriginals: async (payload) => { calls.push(["inspectOriginals", payload]); return { results: payload.images.map(({ key }) => ({ key, status: "linked" })) }; },
+    },
   });
   return { calls, invoke: (operation, payload, event = { sender: webContents, senderFrame: webContents.mainFrame }) => handler(event, operation, payload) };
 }
@@ -45,11 +49,15 @@ async function main() {
   for (const reason of ["missing", "expired", "revoked", "clock_rollback"]) {
     const fixture = bridgeFixture(async () => ({ valid: false, reason, message: reason }));
     for (const operation of operations) {
+      if (operation === "deliveryAbort") continue;
       const result = await fixture.invoke(operation, {});
       assert.equal(result.__morrowLicenseError, true, `${operation}: invalid license must be serialized`);
       assert.equal(result.license.reason, reason);
     }
     assert.equal(fixture.calls.length, 0, "Invalid license must be rejected before filesystem, dialogs, HTTP or capture");
+    assert.equal((await fixture.invoke("deliveryAbort", { sessionId: "owned-stage" })).canceled, true, "Expiry must still allow cleanup of an existing delivery, never new exports");
+    assert.deepEqual(fixture.calls, [["abortDelivery", "owned-stage"]]);
+    await assert.rejects(fixture.invoke("deliveryAbort", {}, { sender: {}, senderFrame: {} }), /请求来源无效/, "Cleanup still requires the trusted renderer");
   }
   const unconfigured = bridgeFixture(undefined);
   assert.equal((await unconfigured.invoke("capturePreviewPixels", {})).license.reason, "service", "Missing checker must fail closed");
@@ -64,6 +72,14 @@ async function main() {
   const checksBeforeWrongSender = checks;
   await assert.rejects(valid.invoke("saveSimulatorExport", {}, { sender: {}, senderFrame: {} }), /请求来源无效/);
   assert.equal(checks, checksBeforeWrongSender, "Foreign renderer must fail before authorization and effects");
+  const inspectCallsBefore = valid.calls.length;
+  const inspected = await valid.invoke("inspectOriginals", { images: [{ key: "p1/image1", image: { hash: "fixture" } }] });
+  assert.equal(inspected.results[0].key, "p1/image1");
+  assert.equal(inspected.results[0].status, "linked");
+  assert.equal(valid.calls.length, inspectCallsBefore + 1, "Inspection calls only the read-only Host, never filesystem writes or dialogs");
+  assert.equal(valid.calls.at(-1)[0], "inspectOriginals");
+  await assert.rejects(valid.invoke("inspectOriginals", {}, { sender: {}, senderFrame: {} }), /请求来源无效/);
+  assert.equal(valid.calls.length, inspectCallsBefore + 1);
 
   let dialogChecks = 0;
   const expiredWhileChoosing = bridgeFixture(async () => ({ valid: ++dialogChecks === 1, reason: "expired" }));
@@ -93,6 +109,8 @@ async function main() {
   assert.equal(events[0].detail.requestStartedAt, 1_700_000_000_025, "IPC denial must carry monotonic request start time, not late response time");
   ipcResult = { filePath: "/mock/success.jpg" };
   assert.equal((await exposed.desktop.saveSimulatorExport("", "")).filePath, "/mock/success.jpg");
+  ipcResult = { results: [{ key: "p1/image1", status: "missing", message: "原图缺失" }] };
+  assert.equal((await exposed.desktop.inspectOriginals({ images: [] })).results[0].status, "missing");
   console.log(`Desktop license gate passed: ${operations.length} operations, invalid states before effects, trusted sender, mid-operation expiry and preload event propagation`);
 }
 

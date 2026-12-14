@@ -1,3 +1,4 @@
+import { MOMENTS_IMAGE_ACCEPT, isLivePhotoFile, importLivePhotoFile } from "../../../../../shared/media/live-photo-client.mjs";
 import { useEffect, useRef, useState } from "react";
 import { ArrowCounterClockwise, ImageSquare, PencilSimple, User, X } from "@phosphor-icons/react";
 import { defineModule } from "../../../platform/modules";
@@ -76,7 +77,7 @@ function ProfileAssetUploader({ assetKey, profile, onUpload, onInvalidUpload, ch
       onDrop={handleDrop}
     >
       {children}
-      <input type="file" accept="image/*" hidden onChange={handleInputChange} />
+      <input type="file" accept={MOMENTS_IMAGE_ACCEPT} hidden onChange={handleInputChange} />
     </label>
   );
 }
@@ -104,10 +105,22 @@ export function ProfileAssetUploaders({ profile, onUpload, onInvalidUpload, onRe
 
 export function readProfileImage(files) {
   const file = files?.[0];
-  if (!file) return Promise.resolve("");
+  if (!file) return Promise.resolve(null);
+  if (isLivePhotoFile(file)) return importLivePhotoFile(file).then((image) => ({
+    ...image,
+    sourcePath: String(window.desktop?.getFilePath?.(file) || file?.path || "").trim(),
+    sourceName: String(file.name || ""),
+  }));
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onload = () => {
+      const sourcePath = String(window.desktop?.getFilePath?.(file) || file?.path || "").trim();
+      resolve({
+        src: String(reader.result || ""),
+        sourcePath,
+        sourceName: String(file?.name || "").trim(),
+      });
+    };
     reader.onerror = reject;
     reader.readAsDataURL(file);
   });

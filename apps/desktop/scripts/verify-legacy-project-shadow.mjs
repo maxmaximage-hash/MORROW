@@ -10,9 +10,9 @@ import { fileURLToPath } from "node:url";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const sandbox = await fs.mkdtemp(path.join(os.tmpdir(), "morrow-legacy-project-"));
 const dataRoot = path.join(sandbox, "data");
-const library = path.join(sandbox, "白瓜验证.library");
-const projectDirectory = path.join(library, "records", "creation", "moments", "白瓜");
-const projectPath = path.join(projectDirectory, "白瓜-朋友圈搭建方案.json");
+const library = path.join(sandbox, "示例甲验证.library");
+const projectDirectory = path.join(library, "records", "creation", "moments", "示例甲");
+const projectPath = path.join(projectDirectory, "示例甲-朋友圈搭建方案.json");
 const require = createRequire(import.meta.url);
 const watermarkRuntimeRequire = createRequire(require.resolve("@gravity/watermark-editor"));
 const sharp = watermarkRuntimeRequire("sharp");
@@ -21,9 +21,9 @@ const image = `data:image/jpeg;base64,${Buffer.concat([validJpeg, Buffer.alloc(1
 const thumbnail = `data:image/jpeg;base64,${validJpeg.toString("base64")}`;
 const fixture = {
   schemaVersion: 8,
-  projectId: "legacy-whitegourd-fixture",
-  projectName: "白瓜",
-  profile: { nickname: "白瓜", avatar: image, avatarOriginal: image, cover: "", coverOriginal: "", signature: "初始签名" },
+  projectId: "legacy-example-fixture",
+  projectName: "示例甲",
+  profile: { nickname: "示例甲", avatar: image, avatarOriginal: image, cover: "", coverOriginal: "", signature: "初始签名" },
   posts: Array.from({ length: 12 }, (_, postIndex) => ({
     id: `post-${postIndex + 1}`,
     text: `内容 ${postIndex + 1}`,
@@ -104,10 +104,13 @@ try {
     const projects = await request(middleware, "projects");
     assert.deepEqual(projects, [{
       projectId: fixture.projectId,
-      projectName: "白瓜",
-      nickname: "白瓜",
+      projectName: "示例甲",
+      nickname: "示例甲",
       postCount: 12,
       updatedAt: "",
+      categoryId: "",
+      categoryName: "",
+      pinned: false,
       needsShadowCache: true,
       shadowCacheReady: false,
       filePath: projectPath,
@@ -155,7 +158,7 @@ try {
     opened.profile.signature = "已修改";
     const saved = await request(middleware, "save-project", {
       method: "POST",
-      body: { project: { ...opened, __morrowLegacyUpgrade: opened.__morrowReadOnlySource }, filePath: projectPath },
+      body: { project: { ...opened, __morrowLegacyUpgrade: opened.__morrowReadOnlySource }, filePath: projectPath, expectedHash: opened.__morrowSaveGuard.expectedHash },
     });
     assert.equal(saved.legacyProjectUpgraded, true);
     assert.ok(saved.backupPath, "The old inline project needs a recoverable backup");

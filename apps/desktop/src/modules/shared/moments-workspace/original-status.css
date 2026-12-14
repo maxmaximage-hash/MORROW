@@ -1,0 +1,21 @@
+.morrow-original-missing-marker {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: block;
+  box-sizing: border-box;
+  border: 2px solid #ed4848;
+  border-radius: inherit;
+  pointer-events: none;
+}
+.original-status-control { position: relative; display: inline-flex; flex: 0 0 auto; align-items: center; }
+.original-status-control > small { position: absolute; top: calc(100% + 3px); left: 0; max-width: 170px; color: #c43c3c; font-size: 11px; white-space: nowrap; }
+.original-status-toggle.is-active { box-shadow: inset 0 0 0 1px #ed4848; }
+.original-missing-count { margin-left: 7px; color: #d74242; font-size: 11px; font-style: normal; }
+.original-mini-image { position: relative; display: block; min-width: 0; min-height: 0; overflow: hidden; }
+.publish-sortable-image, .publish-image-open, .detail-image-frame, .detail-image-button { position: relative; }
+
+.post-mini-grid-1 > .original-mini-image { grid-column: 1 / -1; grid-row: 1 / -1; }
+.post-mini-grid-3 > .original-mini-image:last-child { grid-column: 1 / -1; }
+:host([data-ui-theme="dark"]) .original-status-control > small,
+:host([data-ui-theme="dark"]) .original-missing-count { color: #ff7777; }

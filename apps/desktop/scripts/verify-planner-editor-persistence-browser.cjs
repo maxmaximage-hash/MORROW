@@ -201,16 +201,16 @@ async function run() {
     const publishedEditorState = await window.webContents.executeJavaScript(`(() => {
       const type = document.querySelector('.editor-content-type-field select');
       const textarea = document.querySelector('.library-content-editor textarea');
-      const image = document.querySelector('.planner-sortable-image');
+      const image = document.querySelector('.moments-content-image-tile');
       return {
         typeEnabled: Boolean(type && !type.disabled && getComputedStyle(type).pointerEvents !== 'none'),
-        bodyProtected: Boolean(textarea && (textarea.disabled || getComputedStyle(textarea).pointerEvents === 'none')),
+        bodyProtected: Boolean(textarea && (textarea.matches(':disabled') || getComputedStyle(textarea).pointerEvents === 'none')),
         imageViewable: Boolean(image && getComputedStyle(image).pointerEvents !== 'none' && image.getAttribute('aria-disabled') !== 'true'),
-        imageMutationControlsAbsent: !document.querySelector('.planner-image-remove, .planner-image-add'),
+        imageMutationControlsAbsent: !document.querySelector('.moments-content-image-remove, .moments-content-image-add'),
       };
     })()`);
     assert.deepEqual(publishedEditorState, { typeEnabled: true, bodyProtected: true, imageViewable: true, imageMutationControlsAbsent: true }, "已发布内容可查看原图，但不得改动正文和图片");
-    await window.webContents.executeJavaScript("document.querySelectorAll('.planner-sortable-image')[1].click()");
+    await window.webContents.executeJavaScript("document.querySelectorAll('.moments-content-image-tile')[1].click()");
     await waitFor(window, "document.querySelector('.image-preview-count')?.textContent.replace(/\\s/g, '') === '2/2'", "已发布内容库图片不能打开对应大图");
     assert.equal(await window.webContents.executeJavaScript("Boolean(document.querySelector('.image-preview-annotate'))"), false, "已发布大图不得提供打码修改入口");
     await window.webContents.executeJavaScript("document.querySelector('.image-preview-close').click()");
@@ -289,7 +289,7 @@ async function run() {
     const firstAnnotated = await publishedAnnotationState(window, 1);
     assert.deepEqual(firstAnnotated.assetRecipe, firstAnnotated.snapshotRecipe, "已发布打码必须同步资产和当前发布快照");
     assert.deepEqual(firstAnnotated.protectedContent, protectedBeforeAnnotation, "打码不得改写正文、图序、分类标签或发布状态");
-    await waitFor(window, `['.planner-preview-column .publish-image-open', '.planner-sortable-image'].every((selector) => {
+    await waitFor(window, `['.planner-preview-column .publish-image-open', '.moments-content-image-tile'].every((selector) => {
       const canvas = document.querySelectorAll(selector)[1]?.querySelector('.morrow-privacy-preview-overlay');
       return canvas?.width && canvas?.height && canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data.some((value, index) => index % 4 === 3 && value > 0);
     })`, "已发布图片打码未同时显示在手机预览和右侧缩略图");
@@ -298,7 +298,7 @@ async function run() {
     await window.webContents.executeJavaScript("document.querySelector('.image-preview-annotate').click()");
     await waitFor(window, "document.querySelectorAll('.media-quad-handle').length === 4 && document.querySelector('.media-annotation-intensity b')?.textContent === '18'", "重开后打码区域或强度回退");
     await closeAnnotationAndLightbox(window);
-    await window.webContents.executeJavaScript("document.querySelectorAll('.planner-sortable-image')[0].click()");
+    await window.webContents.executeJavaScript("document.querySelectorAll('.moments-content-image-tile')[0].click()");
     await waitFor(window, "document.querySelector('.image-preview-count')?.textContent.replace(/\\s/g, '') === '1/2'", "已发布编辑页图片未打开对应原图");
     assert.equal(await window.webContents.executeJavaScript("Boolean(document.querySelector('.image-preview-annotate'))"), true, "已发布编辑页大图必须保留打码入口");
     await window.webContents.executeJavaScript("document.querySelector('.image-preview-annotate').click()");
@@ -310,7 +310,7 @@ async function run() {
     assert.deepEqual(secondAnnotated.assetRecipe, secondAnnotated.snapshotRecipe, "右侧入口打码必须同步资产和当前发布快照");
     assert.deepEqual(secondAnnotated.protectedContent, protectedBeforeAnnotation, "右侧入口打码不得改写已发布正文、图片和状态");
     assert.deepEqual((await publishedAnnotationState(window, 1)).assetRecipe, firstAnnotated.assetRecipe, "编辑第一张图片不得改写第二张图片的打码");
-    await window.webContents.executeJavaScript("document.querySelectorAll('.planner-sortable-image')[0].click()");
+    await window.webContents.executeJavaScript("document.querySelectorAll('.moments-content-image-tile')[0].click()");
     await waitFor(window, "document.querySelector('.image-preview-annotate')", "右侧入口重开后打码按钮消失");
     await window.webContents.executeJavaScript("document.querySelector('.image-preview-annotate').click()");
     await waitFor(window, "document.querySelectorAll('.media-quad-handle').length === 4 && document.querySelector('.media-annotation-intensity b')?.textContent === '20'", "右侧入口重开后打码区域或强度回退");
@@ -322,17 +322,17 @@ async function run() {
     }
     await waitFor(window, "document.querySelector('[data-post-id=\"timeline-nine-post\"]')", "九图时间线内容未显示");
     await window.webContents.executeJavaScript(`document.querySelector('[data-post-id="timeline-nine-post"]').click()`);
-    await waitFor(window, "document.querySelectorAll('.planner-sortable-image').length === 9", "九图编辑器未渲染");
+    await waitFor(window, "document.querySelectorAll('.moments-content-image-tile').length === 9", "九图编辑器未渲染");
     assert.equal(await window.webContents.executeJavaScript("Boolean(document.querySelector('.editor-submit-post'))"), true, "时间线九图编辑必须保留完成编辑状态的提交按钮");
     const points = await window.webContents.executeJavaScript(`(() => {
-      const tiles = Array.from(document.querySelectorAll('.planner-sortable-image'));
+      const tiles = Array.from(document.querySelectorAll('.moments-content-image-tile'));
       const center = (node) => { const rect = node.getBoundingClientRect(); return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) }; };
       return { from: center(tiles[0]), to: center(tiles[8]) };
     })()`);
     window.webContents.sendInputEvent({ type: "mouseMove", x: points.from.x, y: points.from.y });
     window.webContents.sendInputEvent({ type: "mouseDown", x: points.from.x, y: points.from.y, button: "left", clickCount: 1 });
     window.webContents.sendInputEvent({ type: "mouseMove", x: points.from.x + 8, y: points.from.y + 8, button: "left" });
-    await waitFor(window, "document.querySelector('.planner-sortable-image.is-dragging')", "九图拖动未激活");
+    await waitFor(window, "document.querySelector('.moments-content-image-tile.is-dragging')", "九图拖动未激活");
     for (let step = 1; step <= 24; step += 1) {
       const ratio = step / 24;
       window.webContents.sendInputEvent({
@@ -382,18 +382,18 @@ async function run() {
     await waitFor(window, "document.querySelector('.editor-tag-picker')", "案例标签选择器未打开");
     await window.webContents.executeJavaScript(`Array.from(document.querySelectorAll('.editor-tag-picker-list button')).find((node) => node.textContent.includes('案例标签')).click()`);
     await waitFor(window, "window.__plannerDurable.assets.find((item) => item.id === 'timeline-nine-asset')?.contentType === 'case' && window.__plannerDurable.assets.find((item) => item.id === 'timeline-nine-asset')?.tags?.includes('案例标签')", "分类或标签未立即同步", 240);
-    await window.webContents.executeJavaScript(`document.querySelector('.planner-image-remove').click()`);
+    await window.webContents.executeJavaScript(`document.querySelector('.moments-content-image-remove').click()`);
     await waitFor(window, "window.__plannerDurable.assets.find((item) => item.id === 'timeline-nine-asset')?.images?.length === 8", "删除媒体后未立即同步", 240);
 
     await window.webContents.executeJavaScript("window.__setPlannerFixturePage('library')");
     await window.webContents.executeJavaScript(`Array.from(document.querySelectorAll('.library-sidebar-nav button')).find((node) => node.textContent.includes('全部内容')).click()`);
     await openLibraryAsset(window, "测试文案");
-    const reopened = await window.webContents.executeJavaScript(`({ type: document.querySelector('.editor-content-type-field select').value, imageCount: document.querySelectorAll('.planner-sortable-image').length, tagVisible: document.body.textContent.includes('案例标签') })`);
+    const reopened = await window.webContents.executeJavaScript(`({ type: document.querySelector('.editor-content-type-field select').value, imageCount: document.querySelectorAll('.moments-content-image-tile').length, tagVisible: document.body.textContent.includes('案例标签') })`);
     assert.deepEqual(reopened, { type: "case", imageCount: 8, tagVisible: true }, "跨入口重开必须读取同一 canonical 状态");
     await closeLibraryEditor(window);
     await waitFor(window, "!document.querySelector('.library-content-editor')", "跨入口重开后无法关闭");
     await openLibraryAsset(window, "测试文案");
-    assert.equal(await window.webContents.executeJavaScript("document.querySelectorAll('.planner-sortable-image').length"), 8, "连续重开媒体状态回退");
+    assert.equal(await window.webContents.executeJavaScript("document.querySelectorAll('.moments-content-image-tile').length"), 8, "连续重开媒体状态回退");
 
     await window.webContents.executeJavaScript("window.__plannerCommitMode = 'conflict'");
     await setFormValue(window, ".editor-content-type-field select", "work");

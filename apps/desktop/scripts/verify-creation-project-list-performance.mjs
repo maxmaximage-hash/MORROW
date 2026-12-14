@@ -8,6 +8,8 @@ const host = await fs.readFile(path.join(root, "src/modules/creation-studio/host
 
 assert.match(host, /Promise\.all\(files\.map\(async \(filePath\) =>/,
   "项目列表必须并发读取每个项目摘要，避免 NAS 延迟按项目数累加");
+assert.match(host, /Promise\.all\(childDirectories\.map\(\(childDirectory\) => visit\(childDirectory\)\)\)/,
+  "项目目录必须并发遍历，避免 SMB/NAS 目录延迟让项目管理一直停留在读取中");
 assert.match(host, /\.filter\(Boolean\)/,
   "项目列表必须过滤损坏记录后再排序返回");
 assert.match(host, /const orderIndex = new Map\(categoryStore\.projectOrder/,

@@ -1,8 +1,16 @@
 const assert = require("node:assert/strict");
 const path = require("node:path");
+const fs = require("node:fs");
 const { app, BrowserWindow } = require("electron");
 
 const root = path.resolve(__dirname, "..");
+const qaBase = path.resolve(root, "../../data/qa/20261211-caption-usage-5.39");
+fs.mkdirSync(qaBase, { recursive: true });
+const qaRoot = fs.mkdtempSync(path.join(qaBase, "autosync-"));
+for (const directory of ["runtime", "tmp", "electron-user-data"]) fs.mkdirSync(path.join(qaRoot, directory));
+process.env.MORROW_DATA_ROOT = path.join(qaRoot, "runtime");
+process.env.TMPDIR = path.join(qaRoot, "tmp");
+app.setPath("userData", path.join(qaRoot, "electron-user-data"));
 
 async function waitFor(window, expression, message, attempts = 240) {
   for (let attempt = 0; attempt < attempts; attempt += 1) {
@@ -13,12 +21,14 @@ async function waitFor(window, expression, message, attempts = 240) {
 }
 
 async function setFormValue(window, selector, value) {
-  await window.webContents.executeJavaScript(`(() => {
+  return window.webContents.executeJavaScript(`(() => {
     const node = document.querySelector(${JSON.stringify(selector)});
     if (!node) throw new Error('missing control: ${selector}');
     const prototype = node instanceof HTMLSelectElement ? HTMLSelectElement.prototype : node instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
     Object.getOwnPropertyDescriptor(prototype, 'value').set.call(node, ${JSON.stringify(value)});
+    const inputAt = performance.now();
     node.dispatchEvent(new Event(node instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
+    return inputAt;
   })()`);
 }
 
@@ -56,10 +66,13 @@ async function run() {
     })()`, "canonical 草稿重启后重复建档或 identity 漂移");
     await window.webContents.executeJavaScript(`Array.from(document.querySelectorAll('.morrow-global-navigation button')).find((node) => node.textContent.includes('朋友圈内容库')).click()`);
     await waitFor(window, "document.querySelector('.library-item')", "MorrowApp 内容库未渲染");
+    // This assertion checks canonical identity across entry points, regardless
+    // of the content library's current scheduling filter.
+    await window.webContents.executeJavaScript(`Array.from(document.querySelectorAll('.library-sidebar-nav button')).find((node) => node.textContent.startsWith('全部内容')).click()`);
     await setFormValue(window, ".library-search-input", "测试文案");
     await waitFor(window, "Array.from(document.querySelectorAll('.library-item')).some((node) => node.textContent.includes('测试文案') && node.textContent.includes('3 张图'))", "canonical 草稿未在内容库跨入口出现");
     await window.webContents.executeJavaScript(`Array.from(Array.from(document.querySelectorAll('.library-item')).find((node) => node.textContent.includes('测试文案')).querySelectorAll('button')).find((node) => node.textContent.trim() === '编辑').click()`);
-    await waitFor(window, "document.querySelector('.library-content-editor')?.textContent.includes('海外作品') && document.querySelectorAll('.library-content-editor .planner-sortable-image').length === 3", "内容库未重开同一 canonical 草稿");
+    await waitFor(window, "document.querySelector('.library-content-editor')?.textContent.includes('海外作品') && document.querySelectorAll('.library-content-editor .moments-content-image-tile').length === 3", "内容库未重开同一 canonical 草稿");
     await window.webContents.executeJavaScript(`Array.from(document.querySelectorAll('.library-content-editor button')).find((node) => node.textContent.trim() === '关闭').click()`);
     await setFormValue(window, ".library-search-input", "MorrowApp 自动同步核心");
     await waitFor(window, "Array.from(document.querySelectorAll('.library-item')).some((node) => node.textContent.includes('MorrowApp 自动同步核心'))", "核心回归内容未筛选出来");
@@ -70,8 +83,10 @@ async function run() {
     await waitFor(window, "window.__morrowHost.state.planner.assets.find((item) => item.id === 'morrow-core-asset')?.contentType === 'work' && document.querySelector('.library-editor-sync-state.is-saved')", "MorrowApp 离散字段未立即同步");
 
     const attemptsBeforeText = await window.webContents.executeJavaScript("window.__morrowSaveAttempts.length");
-    await setFormValue(window, ".library-content-editor textarea", "MorrowApp 文本防抖同步");
+    const textInputAt = await setFormValue(window, ".library-content-editor textarea", "MorrowApp 文本防抖同步");
     await new Promise((resolve) => setTimeout(resolve, 180));
+    const debounceProbe = await window.webContents.executeJavaScript(`({ elapsed: performance.now() - ${textInputAt}, attempts: window.__morrowSaveAttempts.slice(${attemptsBeforeText}).map((item) => ({ delta: item.at - ${textInputAt}, text: item.payload.state.planner.assets.find((asset) => asset.id === 'morrow-core-asset')?.text })) })`);
+    if (debounceProbe.attempts.length) console.log('autosync debounce diagnostic:', JSON.stringify(debounceProbe));
     assert.equal(await window.webContents.executeJavaScript("window.__morrowSaveAttempts.length"), attemptsBeforeText, "MorrowApp 文本应经过防抖");
     await waitFor(window, "window.__morrowHost.state.planner.assets.find((item) => item.id === 'morrow-core-asset')?.text === 'MorrowApp 文本防抖同步'", "MorrowApp 文本停顿后未同步");
 
@@ -107,10 +122,36 @@ async function run() {
     const attemptsAtConflict = await window.webContents.executeJavaScript("window.__morrowSaveAttempts.length");
     await new Promise((resolve) => setTimeout(resolve, 700));
     assert.equal(await window.webContents.executeJavaScript("window.__morrowSaveAttempts.length"), attemptsAtConflict, "MorrowApp revision conflict 后不得自动覆盖");
-    await window.webContents.executeJavaScript("window.__morrowBeforeClose()");
+    // The callback waits for a user decision; awaiting it here would prevent
+    // the test from clicking that very confirmation dialog.
+    await window.webContents.executeJavaScript("void window.__morrowBeforeClose(); true");
+    await waitFor(window, "document.querySelector('.library-conflict-close-dialog')", "revision conflict 时关闭必须显示放弃修改确认");
+    await window.webContents.executeJavaScript("Array.from(document.querySelectorAll('.library-conflict-close-dialog button')).find((node) => node.textContent.includes('取消退出')).click()");
     await waitFor(window, "window.__morrowCloseResults.at(-1)?.saved === false", "revision conflict 时关闭 flush 不得报成功");
+    await window.webContents.executeJavaScript("Array.from(document.querySelectorAll('.morrow-save-error button')).find((node) => node.textContent.includes('重新加载最新版本')).click()");
+    await waitFor(window, "!document.querySelector('.morrow-save-error') && document.querySelector('.content-library-page') && window.__morrowLibraryReads >= 2", "revision conflict 后未重新加载最新 Library");
+    // Explicit conflict recovery replaces the old edit session intentionally.
+    // Reopen the saved asset and verify the rejected edit was not committed.
+    await setFormValue(window, ".library-search-input", "窗口关闭前必须 flush");
+    await waitFor(window, "Array.from(document.querySelectorAll('.library-item')).some((node) => node.textContent.includes('窗口关闭前必须 flush'))", "冲突恢复后缺少已保存内容");
+    await window.webContents.executeJavaScript(`Array.from(Array.from(document.querySelectorAll('.library-item')).find((node) => node.textContent.includes('窗口关闭前必须 flush')).querySelectorAll('button')).find((node) => node.textContent.trim() === '编辑').click()`);
+    await waitFor(window, "document.querySelector('.library-editor-sync-state.is-saved') && document.querySelector('.editor-content-type-field select')?.value === 'ad'", "revision conflict 后重新打开内容未恢复已保存版本");
 
-    console.log("MorrowApp autosync integration passed: debounce, immediate sync, 500 retry, echo validation, close flush and conflict stop");
+    fs.writeFileSync(path.join(qaRoot, "result.json"), JSON.stringify({ ok: true, checks: ["canonical identity across entries", "normal save metadata preserves editor", "debounced text", "immediate metadata", "500 retry", "bad echo rejected", "close flush", "conflict blocks overwrite and close", "conflict reload restores saved content"], ...(await window.webContents.executeJavaScript("({ revision: window.__morrowHost.revision, saveAttempts: window.__morrowSaveAttempts.length })")) }, null, 2));
+    console.log(`Autosync proof: ${qaRoot}`);
+    console.log("MorrowApp autosync integration passed: debounce, immediate sync, 500 retry, echo validation, close flush, conflict recovery and safe close");
+  } catch (error) {
+    const diagnostic = await window.webContents.executeJavaScript(`({
+      items: Array.from(document.querySelectorAll('.library-item')).map((node) => node.textContent),
+      search: document.querySelector('.library-search-input')?.value,
+      body: document.body.innerText,
+      host: window.__morrowHost,
+      attempts: window.__morrowSaveAttempts,
+    })`).catch(() => null);
+    fs.writeFileSync(path.join(qaRoot, "failure.json"), JSON.stringify(diagnostic, null, 2));
+    fs.writeFileSync(path.join(qaRoot, "failure.png"), (await window.capturePage()).toPNG());
+    console.error(`Autosync diagnostics: ${qaRoot}`);
+    throw error;
   } finally {
     window.destroy();
     await server.close();

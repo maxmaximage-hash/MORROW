@@ -1,0 +1,216 @@
+/* Application chrome only. Phone previews and export layers keep their own theme. */
+:root {
+  --ui-bg: #ecebe7;
+  --ui-surface: #f7f6f2;
+  --ui-raised: #fff;
+  --ui-hover: #efeee9;
+  --ui-border: #d8d7d1;
+  --ui-text: #1d1d1b;
+  --ui-muted: #77736b;
+  --ui-subtle: #918d84;
+  --ui-accent: #24231f;
+  --ui-accent-text: #fff;
+}
+
+:root[data-ui-theme="dark"] {
+  color-scheme: dark;
+  color: #f2f2f2;
+  background: #121212;
+  --ui-bg: #121212;
+  --ui-surface: #1b1b1b;
+  --ui-raised: #252525;
+  --ui-hover: #303030;
+  --ui-border: #414141;
+  --ui-text: #f2f2f2;
+  --ui-muted: #b8b8b8;
+  --ui-subtle: #929292;
+  --ui-accent: #d6b474;
+  --ui-accent-text: #19150d;
+  --ui-success: #7ddbb0;
+  --ui-success-bg: #183c2d;
+  --ui-warning: #edc47a;
+  --ui-warning-bg: #3d3220;
+  --ui-danger: #ffa59d;
+  --ui-danger-bg: #442b2c;
+  --workspace-drag-handle-color: #929292;
+  --workspace-drag-handle-background: #252525;
+  --workspace-drag-handle-border-hover: #d6b474;
+  --workspace-drag-handle-color-hover: #d6b474;
+  --workspace-drag-handle-background-hover: #303030;
+}
+
+.morrow-ui-theme-toggle {
+  height: 32px;
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 10px;
+  border: 1px solid var(--ui-border);
+  border-radius: 7px;
+  color: var(--ui-text);
+  background: var(--ui-raised);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.morrow-ui-theme-toggle:hover { background: var(--ui-hover); }
+.morrow-ui-theme-toggle:focus-visible { outline: 2px solid #629ef6; outline-offset: 3px; }
+html[data-ui-theme="dark"] .morrow-ui-theme-toggle:focus-visible { outline-color: var(--ui-accent); }
+.morrow-launch-theme { position: absolute; z-index: 2; top: 24px; right: 28px; }
+.app-header.morrow-app-header { grid-template-columns: auto minmax(0, 1fr) auto; }
+.morrow-global-tools button { flex-shrink: 0; white-space: nowrap; }
+
+html[data-ui-theme="dark"] :is(.app-shell, .morrow-loading, .morrow-license-lock-overlay, .license-lock-screen) {
+  color: var(--ui-text);
+  background: var(--ui-bg);
+}
+
+html[data-ui-theme="dark"] :is(.app-header, .morrow-section-toolbar) {
+  border-color: var(--ui-border);
+  color: var(--ui-text);
+  background: var(--ui-surface);
+}
+
+html[data-ui-theme="dark"] :is(.brand em, .morrow-brand-title span, .morrow-section-toolbar > span, .morrow-loading span) { color: var(--ui-muted); border-color: var(--ui-border); }
+html[data-ui-theme="dark"] .morrow-header-brand-button:hover .morrow-brand-title strong { color: #e6cd9d; }
+html[data-ui-theme="dark"] .morrow-page-switcher { background: var(--ui-bg); border-color: var(--ui-border); }
+html[data-ui-theme="dark"] .morrow-page-switcher button { color: var(--ui-muted); }
+html[data-ui-theme="dark"] .morrow-page-switcher button:hover { color: var(--ui-text); background: var(--ui-hover); }
+html[data-ui-theme="dark"] .morrow-page-switcher button.active { color: var(--ui-accent-text); background: var(--ui-accent); box-shadow: 0 2px 6px #0005; }
+html[data-ui-theme="dark"] :is(.header-actions button, .morrow-section-toolbar button, .morrow-license-status-button) { color: var(--ui-text); border-color: var(--ui-border); background: var(--ui-raised); }
+html[data-ui-theme="dark"] :is(.header-actions button, .morrow-section-toolbar button):hover { border-color: var(--ui-accent); background: var(--ui-hover); }
+html[data-ui-theme="dark"] :is(.header-actions .primary, .header-actions button.is-active, .morrow-section-toolbar button.is-active) { color: var(--ui-accent-text); border-color: var(--ui-accent); background: var(--ui-accent); }
+
+html[data-ui-theme="dark"] .morrow-launch-screen { background: radial-gradient(circle at 50% 35%, #252525, #171717 58%, #101010); }
+html[data-ui-theme="dark"] .morrow-launch-screen::before { border-color: #74747426; box-shadow: 0 0 0 90px #9999990a, 0 0 0 180px #99999905; }
+html[data-ui-theme="dark"] .morrow-launch-actions > button { color: var(--ui-text); border-color: var(--ui-border); background: #252525; box-shadow: 0 14px 34px #0003; }
+html[data-ui-theme="dark"] .morrow-launch-actions > button:hover { border-color: var(--ui-accent); box-shadow: 0 20px 44px #0005; }
+html[data-ui-theme="dark"] .morrow-launch-actions > button.publish { color: var(--ui-accent-text); background: var(--ui-accent); border-color: var(--ui-accent); }
+html[data-ui-theme="dark"] .morrow-launch-actions > button small { color: var(--ui-muted); }
+html[data-ui-theme="dark"] .morrow-launch-actions > button.publish small { color: #55492f; }
+html[data-ui-theme="dark"] .morrow-launch-license > button { color: var(--ui-muted); background: var(--ui-raised); }
+html[data-ui-theme="dark"] .morrow-save-error { color: var(--ui-danger); border-color: #754443; background: var(--ui-danger-bg); }
+html[data-ui-theme="dark"] .morrow-save-error button { color: var(--ui-danger); border-color: #95605d; background: var(--ui-surface); }
+
+/* Global resource and authorization dialogs contain UI, never exported pixels. */
+html[data-ui-theme="dark"] :is(.license-lock-panel, .license-status-dialog, .license-close-dialog, .library-conflict-close-dialog, .license-admin-dialog, .license-admin-dialog.license-center, .library-manager-dialog, .library-create-dialog, .crop-modal) { color: var(--ui-text); border-color: var(--ui-border); background: var(--ui-surface); box-shadow: 0 28px 80px #0007; }
+html[data-ui-theme="dark"] :is(.license-admin-dialog > header, .license-status-dialog > header, .license-issue-form, .license-center-header, .library-manager-dialog > header, .library-manager-dialog > footer, .library-create-dialog > header) { color: var(--ui-text); border-color: var(--ui-border); background: var(--ui-surface); }
+html[data-ui-theme="dark"] :is(.license-lock-panel, .license-admin-dialog, .license-center, .library-manager-dialog, .library-create-dialog, .crop-modal) :is(input:not([type=range]):not([type=checkbox]), textarea, select) { color: var(--ui-text); border-color: var(--ui-border); background: var(--ui-bg); }
+html[data-ui-theme="dark"] :is(.license-lock-panel, .license-admin-dialog, .license-center, .library-manager-dialog, .library-create-dialog) :is(input, textarea)::placeholder { color: var(--ui-subtle); }
+html[data-ui-theme="dark"] :is(.license-lock-panel, .license-admin-dialog, .license-center, .library-manager-dialog, .library-create-dialog) :is(input, textarea, select):focus { border-color: var(--ui-accent); box-shadow: 0 0 0 3px #d6b4741f; }
+html[data-ui-theme="dark"] :is(.license-device-code, .license-center-summary, .license-device-detail, .license-success-card, .license-stop-device, .license-renew-origin, .license-user-initial, .license-user-initial.large, .library-manager-section, .library-manager-list article, .library-manager-empty) { color: var(--ui-text); border-color: var(--ui-border); background: var(--ui-raised); }
+html[data-ui-theme="dark"] :is(.license-generated, .license-issued-list article, .license-detail-tabs, .license-device-code-detail, .license-form-preview, .license-success-card > div, .license-success-raw, .license-history-record, .license-device-footer, .library-create-dialog > footer, .crop-header, .crop-actions) { border-color: var(--ui-border); }
+html[data-ui-theme="dark"] :is(.license-issued-list article, .license-history-record) { color: var(--ui-text); background: var(--ui-raised); }
+html[data-ui-theme="dark"] :is(.license-device-row, .license-device-table-head, .license-center-form > footer) { color: var(--ui-text); border-color: var(--ui-border); background: var(--ui-surface); }
+html[data-ui-theme="dark"] .license-center-form > footer { box-shadow: 0 -10px 16px #1b1b1bed; }
+html[data-ui-theme="dark"] :is(.license-device-row:hover, .license-device-row.is-selected, .library-manager-list article.active) { background: var(--ui-hover); }
+html[data-ui-theme="dark"] :is(.license-device-row.is-selected, .library-manager-list article.active) { box-shadow: inset 3px 0 var(--ui-accent); }
+html[data-ui-theme="dark"] .library-manager-list article.active { border-color: var(--ui-accent); }
+
+html[data-ui-theme="dark"] :is(.license-lock-brand span, .license-lock-panel > p, .license-lock-panel > label, .license-timezone-note, .license-close-dialog > p, .license-admin-entry, .license-admin-dialog > header span, .license-issued-list time, .license-issued-list small, .license-issued-head span, .license-generated small, .license-center-header p, .license-center-summary > div > span, .license-center-summary > p, .license-center-summary > p > span, .license-center-summary strong small, .license-device-name code, .license-device-name small, .license-device-deadline, .license-device-deadline small, .license-device-footer, .license-device-footer > span, .license-detail-deadline > span, .license-detail-deadline > small, .license-detail-meta dt, .license-detail-meta dd, .license-offline-note, .license-history-record p, .license-history-record > small, .license-history-record > div > span, .license-center-empty, .license-center-empty p, .license-detail-placeholder, .license-detail-placeholder p, .license-flow-heading > span, .license-flow-heading p, .license-flow-eyebrow, .license-center-form label, .license-center-form label > small, .license-period-field legend, .license-form-preview > span, .license-form-preview small, .license-form-cutoff-note, .license-success-page > p, .license-success-card > div > span, .license-success-card code, .license-success-card strong small, .license-success-warning, .license-stop-device code, .license-stop-device > span, .license-stop-page > ol, .license-stop-page li span, .library-manager-dialog > header small, .library-manager-dialog > header span, .library-manager-section-head span, .library-manager-list article > div, .library-manager-list article small, .library-manager-dialog > footer, .library-create-dialog > label, .library-create-dialog > p, .library-create-dialog > header span, .crop-header span, .crop-workspace > p, .crop-controls label span) { color: var(--ui-muted); }
+html[data-ui-theme="dark"] :is(.license-center-header h1, .license-center-summary strong, .license-device-name strong, .license-detail-identity h2, .license-detail-deadline > strong, .license-center-empty strong, .license-detail-placeholder strong, .license-flow-heading h2, .license-form-preview strong, .license-renew-origin strong, .license-success-page h2, .license-success-card strong, .license-stop-device > strong, .license-stop-page li strong, .license-device-code code, .library-manager-list article strong, .library-create-dialog > header strong) { color: var(--ui-text); }
+html[data-ui-theme="dark"] .license-lock-panel > .license-draft-notice { color: var(--ui-warning); background: var(--ui-warning-bg); }
+html[data-ui-theme="dark"] :is(.license-admin-notice, .license-control-note) { color: var(--ui-warning); border-color: #735c35; background: var(--ui-warning-bg); }
+html[data-ui-theme="dark"] .license-control-note :is(strong, p, button) { color: var(--ui-warning); }
+html[data-ui-theme="dark"] :is(.license-message.error, .license-center-error) { color: var(--ui-danger); border-color: #754443; background: var(--ui-danger-bg); }
+html[data-ui-theme="dark"] .license-generated > div:first-child { color: var(--ui-success); }
+html[data-ui-theme="dark"] .library-manager-dialog > footer span.success { color: var(--ui-success); }
+html[data-ui-theme="dark"] .library-manager-dialog > footer span.error { color: var(--ui-danger); }
+html[data-ui-theme="dark"] .license-record-status { color: var(--ui-muted); border-color: var(--ui-border); background: var(--ui-surface); }
+html[data-ui-theme="dark"] .license-record-status.current { color: var(--ui-success); border-color: #38664e; background: var(--ui-success-bg); }
+html[data-ui-theme="dark"] .license-record-status.soon { color: var(--ui-warning); border-color: #735c35; background: var(--ui-warning-bg); }
+html[data-ui-theme="dark"] .license-record-status.control { color: var(--ui-danger); border-color: #754443; background: var(--ui-danger-bg); }
+html[data-ui-theme="dark"] .license-center-summary .is-notice strong { color: var(--ui-warning); }
+html[data-ui-theme="dark"] .license-success-mark { color: var(--ui-success); border-color: #38664e; background: var(--ui-success-bg); }
+
+html[data-ui-theme="dark"] :is(.license-lock-panel button, .license-admin-dialog button, .license-center button.license-button, .license-close-dialog button, .library-conflict-close-dialog button, .library-manager-dialog button, .library-create-dialog button, .crop-actions button, .crop-header button) { color: var(--ui-text); border-color: var(--ui-border); background: var(--ui-raised); }
+html[data-ui-theme="dark"] :is(.license-lock-mark, .license-activate-button, .license-issue-form > button.primary, .license-center button.license-button.primary, .license-close-dialog button:first-child, .library-conflict-close-dialog button:last-child, .library-manager-head-actions > button.create, .library-manager-create button, .library-manager-open-existing, .library-create-dialog > footer button.primary, .crop-actions .crop-confirm, .library-manager-list article.active .library-manager-row-actions button:last-child, .library-manager-list article.active > button) { color: var(--ui-accent-text); border-color: var(--ui-accent); background: var(--ui-accent); }
+html[data-ui-theme="dark"] .license-lock-panel .license-activate-button { color: var(--ui-accent-text); border-color: var(--ui-accent); background: var(--ui-accent); }
+html[data-ui-theme="dark"] .license-center button.license-button.danger { color: var(--ui-danger); border-color: #95605d; background: var(--ui-danger-bg); }
+html[data-ui-theme="dark"] .license-center button.license-button.subtle { color: var(--ui-muted); border-color: transparent; background: transparent; }
+html[data-ui-theme="dark"] :is(.license-detail-tabs > button[aria-selected=true], .license-period-options > button[aria-pressed=true]) { color: #e6cd9d; border-color: var(--ui-accent); background: var(--ui-hover); box-shadow: none; }
+html[data-ui-theme="dark"] .license-detail-tabs > button[aria-selected=true]::after { background: var(--ui-accent); }
+html[data-ui-theme="dark"] :is(.license-device-code-detail summary, .license-device-code-detail code, .license-history-record summary, .license-success-raw summary) { color: var(--ui-muted); }
+html[data-ui-theme="dark"] .license-center-form input[aria-invalid=true] { border-color: var(--ui-danger); }
+html[data-ui-theme="dark"] .license-center-form label > small.is-invalid { color: var(--ui-danger); }
+
+/* Shared people dialogs also render outside the creation shadow root. */
+html[data-ui-theme="dark"] :is(.gravity-people-library-dialog, .gravity-people-library-picker) { color: var(--ui-text); background: var(--ui-surface); }
+html[data-ui-theme="dark"] :is(.gravity-people-library-source, .gravity-people-library-row, .gravity-people-library-grid > button, .gravity-people-library-search) { color: var(--ui-text); border-color: var(--ui-border); background: var(--ui-raised); }
+html[data-ui-theme="dark"] :is(.gravity-people-library-readonly, .gravity-people-library-readonly-action, .gravity-people-library-header > button, .gravity-people-library-picker > header > button, .gravity-people-library-filters button, .gravity-people-library-picker-filters button, .gravity-people-library-avatar-missing) { color: var(--ui-muted); background: var(--ui-raised); }
+html[data-ui-theme="dark"] :is(.gravity-people-library-header span, .gravity-people-library-source span, .gravity-people-library-person span, .gravity-people-library-empty) { color: var(--ui-muted); border-color: var(--ui-border); }
+html[data-ui-theme="dark"] .gravity-people-library-search input { color: var(--ui-text); background: transparent; }
+html[data-ui-theme="dark"] :is(.gravity-people-library-refresh, .gravity-people-library-filters button.active, .gravity-people-library-picker-filters button.active) { color: var(--ui-accent-text); border-color: var(--ui-accent); background: var(--ui-accent); }
+html[data-ui-theme="dark"] .gravity-people-library-grid > button:hover { background: var(--ui-hover); border-color: var(--ui-accent); }
+
+/* Body-portaled pickers share the same palette as their source workspace. */
+html[data-ui-theme="dark"] :is(.moments-emoji-panel, .moments-fancy-panel, .editor-fancy-text-panel) { color: var(--ui-text); border-color: var(--ui-border); background: var(--ui-surface); box-shadow: 0 12px 28px #0005; }
+html[data-ui-theme="dark"] :is(.moments-emoji-panel > header span, .moments-fancy-panel > header span, .editor-fancy-text-panel > header span) { color: var(--ui-text); }
+html[data-ui-theme="dark"] :is(.moments-emoji-panel > header button, .moments-fancy-panel > header button, .editor-fancy-text-panel > header button) { color: var(--ui-muted); background: var(--ui-raised); }
+html[data-ui-theme="dark"] .moments-emoji-panel > nav { border-color: var(--ui-border); }
+html[data-ui-theme="dark"] .moments-emoji-panel > nav button.active { background: var(--ui-hover); box-shadow: inset 0 0 0 1px var(--ui-accent); }
+html[data-ui-theme="dark"] .moments-emoji-grid button:hover { background: var(--ui-hover); }
+html[data-ui-theme="dark"] :is(.moments-emoji-grid small, .moments-fancy-panel > footer small, .editor-fancy-text-panel > footer small) { color: var(--ui-muted); }
+html[data-ui-theme="dark"] :is(.moments-fancy-styles button, .editor-fancy-text-styles button, .moments-fancy-panel > p, .editor-fancy-text-panel > p) { color: var(--ui-text); border-color: var(--ui-border); background: var(--ui-raised); }
+html[data-ui-theme="dark"] :is(.moments-fancy-styles button.active, .editor-fancy-text-styles button.active) { color: var(--ui-text); border-color: var(--ui-accent); background: var(--ui-hover); box-shadow: inset 0 0 0 1px var(--ui-accent); }
+html[data-ui-theme="dark"] :is(.moments-fancy-panel > footer button, .editor-fancy-text-panel > footer button) { color: var(--ui-accent-text); background: var(--ui-accent); }
+
+html[data-ui-theme="dark"] :is(.gravity-font-picker, .gravity-font-picker-button, .gravity-font-picker-arrow, .gravity-font-picker-menu, .gravity-font-option-row, .gravity-font-option) { color: var(--ui-text); border-color: var(--ui-border); }
+html[data-ui-theme="dark"] :is(.gravity-font-picker-button, .gravity-font-picker-arrow, .gravity-font-picker-menu, .gravity-font-option-row) { background: var(--ui-raised); }
+html[data-ui-theme="dark"] .gravity-font-group-label { color: var(--ui-muted); border-color: var(--ui-border); background: var(--ui-surface); }
+html[data-ui-theme="dark"] :is(.gravity-font-picker-button, .gravity-font-picker-arrow):focus { outline-color: var(--ui-accent); border-color: var(--ui-accent); }
+html[data-ui-theme="dark"] .gravity-font-favorite-toggle { color: var(--ui-subtle); }
+html[data-ui-theme="dark"] .gravity-font-favorite-toggle:hover { color: #e6cd9d; background: #3b3222; }
+html[data-ui-theme="dark"] .gravity-font-favorite-toggle.is-favorite { color: var(--ui-accent); }
+html[data-ui-theme="dark"] .gravity-font-option-row:hover { background: var(--ui-hover); }
+html[data-ui-theme="dark"] .gravity-font-option-row.active { background: #3b3222; }
+html[data-ui-theme="dark"] .gravity-font-option-row.active .gravity-font-option { color: #e6cd9d; }
+html[data-ui-theme="dark"] .gravity-font-option-row.active .gravity-font-favorite-toggle { background: #3b3222; }
+html[data-ui-theme="dark"] .gravity-font-option-row.active .gravity-font-favorite-toggle.is-favorite { color: #e6cd9d; }
+
+/* Editing controls are separate from canvas contents, text layers and swatches. */
+html[data-ui-theme="dark"] :is(.media-annotation-panel-inner, .media-annotation-text-panel, .gravity-privacy-panel-inner) { --gravity-privacy-panel-text: var(--ui-text); --gravity-privacy-panel-background: var(--ui-surface); color: var(--ui-text); background: var(--ui-surface); }
+html[data-ui-theme="dark"] :is(.media-annotation-panel-heading small, .media-annotation-help, .media-annotation-panel-section > label, .media-annotation-intensity, .gravity-privacy-panel-heading small, .gravity-privacy-panel-section > label, .gravity-privacy-intensity, .gravity-text-panel > p, .gravity-text-controls label, .gravity-text-range > b, .gravity-text-stroke-join > span, .gravity-text-recent-colors > span) { color: var(--ui-muted); }
+html[data-ui-theme="dark"] :is(.media-annotation-panel-section, .gravity-privacy-panel-section, .gravity-text-section) { border-color: var(--ui-border); }
+html[data-ui-theme="dark"] :is(.media-annotation-mode-tabs, .media-annotation-effect-tabs, .gravity-privacy-tool-group, .gravity-text-segmented, .gravity-text-stroke-join > div, .gravity-text-presets) { border-color: var(--ui-border); background: var(--ui-raised); }
+html[data-ui-theme="dark"] :is(.media-annotation-panel-heading button, .media-annotation-panel-section button, .media-annotation-mode-tabs button, .media-annotation-effect-tabs button, .gravity-privacy-panel-heading button, .gravity-privacy-tool-group button, .gravity-privacy-smart-group button, .gravity-privacy-layer-actions > button, .gravity-text-panel-heading button, .gravity-text-layer-actions button, .gravity-text-preset-actions button, .gravity-text-preset-dialog button, .gravity-text-segmented button, .gravity-text-stroke-join button, .chat-text-panel-close) { color: var(--ui-text); background: var(--ui-raised); }
+html[data-ui-theme="dark"] :is(.media-annotation-mode-tabs button.is-active, .media-annotation-effect-tabs button.is-active, .gravity-privacy-tool-group button.is-active, .gravity-privacy-smart-group button.is-active, .gravity-privacy-layer-actions > button.is-active, .gravity-text-segmented button.is-active, .gravity-text-stroke-join button.is-active, .gravity-text-preset-dialog button:last-child) { color: var(--ui-accent-text); background: var(--ui-accent); }
+html[data-ui-theme="dark"] :is(.media-annotation-panel-section button.danger, .gravity-privacy-layer-actions > button.danger) { color: var(--ui-danger); background: var(--ui-danger-bg); }
+html[data-ui-theme="dark"] .media-annotation-toggle { color: var(--ui-accent-text) !important; background: var(--ui-accent) !important; }
+html[data-ui-theme="dark"] .media-annotation-toggle:not(.is-active) { color: var(--ui-text) !important; background: var(--ui-raised) !important; }
+html[data-ui-theme="dark"] :is(.media-annotation-intensity input, .gravity-privacy-intensity input, .gravity-text-switch input, .crop-controls input) { accent-color: var(--ui-accent); }
+html[data-ui-theme="dark"] .gravity-text-panel { color: var(--ui-text); }
+html[data-ui-theme="dark"] :is(.media-annotation-text-panel .gravity-text-panel-heading strong, .gravity-text-section > h3) { color: var(--ui-text); }
+html[data-ui-theme="dark"] .gravity-text-section-heading { color: var(--ui-text) !important; }
+html[data-ui-theme="dark"] .gravity-text-controls :is(input:not([type=range]):not([type=checkbox]):not([type=color]), select, textarea),
+html[data-ui-theme="dark"] .gravity-text-preset-dialog input { color: var(--ui-text); border-color: var(--ui-border); background: var(--ui-bg); }
+html[data-ui-theme="dark"] .gravity-text-controls :is(input, select, textarea):focus { border-color: var(--ui-accent); box-shadow: 0 0 0 3px #d6b4741f; }
+html[data-ui-theme="dark"] .gravity-text-range input[type=range]::-webkit-slider-runnable-track { background: #595959; }
+html[data-ui-theme="dark"] .gravity-text-range input[type=range]::-webkit-slider-thumb { background: var(--ui-accent); box-shadow: 0 0 0 2px var(--ui-surface); }
+html[data-ui-theme="dark"] .gravity-text-color-field.is-active { color: var(--ui-text); }
+html[data-ui-theme="dark"] .gravity-text-color-field.is-active input[type=color] { border-color: var(--ui-accent) !important; box-shadow: 0 0 0 2px #d6b47433; }
+
+html[data-ui-theme="dark"] .morrow-watermark-host-dialog { border-color: var(--ui-border); background: var(--ui-surface); }
+html[data-ui-theme="dark"] .morrow-watermark-host-close { color: var(--ui-text); border-color: var(--ui-border); background: var(--ui-raised); }
+
+/* Keyboard focus belongs to the UI palette and stays outside phone content. */
+html[data-ui-theme="dark"] :is(.morrow-header-brand-button, .morrow-ui-theme-toggle, .morrow-page-switcher button, .morrow-header-actions button, .morrow-section-toolbar button, .morrow-launch-actions > button, .morrow-launch-license button, .license-lock-panel button, .license-center button, .license-center summary, .license-status-dialog button, .license-close-dialog button, .library-manager-dialog button, .library-create-dialog button, .crop-modal button, .gravity-people-library-dialog button, .gravity-people-library-picker button, .moments-emoji-panel button, .moments-fancy-panel button, .editor-fancy-text-panel button, .gravity-font-picker button, .media-annotation-panel-inner button, .media-annotation-text-panel button, .gravity-text-panel button, .gravity-privacy-panel-inner button, .morrow-watermark-host-close):focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+}
+
+/* Native controls inside exported phone screens follow the preview theme. */
+.phone-screen.theme-light, .wechat-chat-screen.theme-light { color-scheme: light; }
+.phone-screen.theme-dark, .wechat-chat-screen.theme-dark { color-scheme: dark; }
+
+@media (max-width: 1360px) {
+  .app-header.morrow-app-header { grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; padding-right: 20px; padding-left: 20px; }
+  .morrow-header-actions { gap: 6px; }
+  .morrow-header-actions .morrow-license-status-button { max-width: 152px; }
+  .morrow-header-actions .morrow-ui-theme-toggle { width: 34px; padding: 0; }
+  .morrow-header-actions .morrow-ui-theme-toggle > span { display: none; }
+  .morrow-global-tools { gap: 5px; }
+  .morrow-global-tools button { gap: 5px; padding-right: 8px; padding-left: 8px; }
+}

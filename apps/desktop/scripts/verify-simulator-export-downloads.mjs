@@ -21,7 +21,7 @@ assert.doesNotMatch(desktopSource, /chooseOneTimeExportDirectory|getExportDirect
 assert.doesNotMatch(appSource, /ExportDestinationDialog|chooseOneTimeExportDirectory/, "运行时不得显示模拟器导出位置选择");
 assert.match(appSource, /exportDirectory: _legacyExportDirectory/, "旧项目的 exportDirectory 只能作为兼容字段被丢弃");
 assert.match(appSource, /saveCaptureArtifacts[\s\S]*saveSimulatorExport\(capture\.jpegDataUrl, fileName\)/, "所有最终 JPG 必须经同一保存器写入 Downloads");
-assert.match(appSource, /requestExport\("publish"\)[\s\S]*requestExport\("batch"\)[\s\S]*requestExport\(previewMode === "detail" \? "detail" : "timeline", "current"\)[\s\S]*requestExport\("timeline", "full"\)/,
+assert.match(appSource, /requestExport\("publish"\)[\s\S]*requestExport\("batch"\)[\s\S]*requestExport\(timelinePreviewMode === "detail" \? "detail" : "timeline", "current"\)[\s\S]*requestExport\("timeline", "full"\)/,
   "发布、批量、详情、主页当前/长图都必须路由统一导出");
 assert.match(appSource, /onExport=\{\(scope\) => requestExport\("chat", scope\)\}/, "聊天当前屏与长图必须路由统一导出");
 assert.match(appSource, /JPG 已保存到下载/, "成功状态必须明确告知系统下载目录");

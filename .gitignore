@@ -5,3 +5,10 @@ data/
 .env*
 .DS_Store
 *.log
+backups/
+*.pem
+*.p12
+*.key
+*.library/
+*.morrow/
+.license-admin/

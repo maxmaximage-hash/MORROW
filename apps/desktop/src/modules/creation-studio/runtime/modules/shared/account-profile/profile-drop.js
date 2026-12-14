@@ -1,4 +1,4 @@
-const IMAGE_FILE_NAME_PATTERN = /\.(?:avif|gif|heic|heif|jpe?g|png|webp)$/i;
+const IMAGE_FILE_NAME_PATTERN = /\.(?:avif|gif|heic|heif|jpe?g|png|webp|livp|libp)$/i;
 
 export function isProfileImageFile(file) {
   return String(file?.type || "").startsWith("image/")
@@ -17,5 +17,8 @@ export function dataTransferHasFiles(dataTransfer) {
 export function dataTransferHasProfileImage(dataTransfer) {
   const files = Array.from(dataTransfer?.files || []);
   if (files.length) return Boolean(firstProfileImageFile(files));
-  return Array.from(dataTransfer?.items || []).some((item) => item?.kind === "file" && String(item.type || "").startsWith("image/"));
+  // During native drag-over the file list is protected and the OS may report
+  // a custom package MIME. Allow the drop first; validate the real file's
+  // extension in firstProfileImageFile once the drop exposes its name.
+  return dataTransferHasFiles(dataTransfer);
 }

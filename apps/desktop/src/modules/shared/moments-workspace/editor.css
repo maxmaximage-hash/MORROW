@@ -1,0 +1,192 @@
+/* Loaded by both the document and creation ShadowRoot. Business extensions
+   inherit their host styles; the base editor has one visual contract. */
+.moments-content-editor {
+  --moments-editor-text: var(--ui-text, #292824);
+  --moments-editor-muted: var(--ui-muted, #858179);
+  --moments-editor-border: var(--ui-border, #d8d5cd);
+  --moments-editor-surface: var(--ui-surface, #fff);
+  --moments-editor-hover: var(--ui-hover, #eeece6);
+  --moments-editor-accent: var(--ui-accent, #25241f);
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 17px;
+  color: var(--moments-editor-text);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.moments-content-editor .moments-content-fields {
+  display: block;
+  min-width: 0;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.moments-content-editor .moments-content-field {
+  min-width: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  font-size: 12px;
+}
+.moments-content-editor .moments-content-field > span,
+.moments-content-editor .moments-content-images > span {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px 10px;
+  color: var(--moments-editor-text);
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.5;
+}
+.moments-content-editor .moments-content-field > span > em { font-style: normal; }
+.moments-content-editor .moments-content-copy-tools {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.moments-content-editor .moments-content-copy-tools small,
+.moments-content-editor .moments-content-images > span > small {
+  color: var(--moments-editor-muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+.moments-content-editor .moments-content-field :is(textarea, input, select) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 39px;
+  margin: 0;
+  padding: 9px 11px;
+  border: 1px solid var(--moments-editor-border);
+  border-radius: 7px;
+  color: var(--moments-editor-text);
+  background: var(--moments-editor-surface);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 450;
+  line-height: 1.55;
+  opacity: 1;
+}
+.moments-content-editor .moments-content-field textarea {
+  height: auto;
+  min-height: 130px;
+  resize: vertical;
+}
+.moments-content-editor .moments-content-field :is(textarea, input)::placeholder { color: var(--moments-editor-muted); }
+.moments-content-editor .moments-content-field :is(textarea, input, select):focus-visible {
+  outline: 2px solid var(--moments-editor-accent);
+  outline-offset: 2px;
+}
+.moments-content-editor .moments-content-fields:disabled :is(textarea, input, select) {
+  cursor: default;
+  -webkit-text-fill-color: var(--moments-editor-text);
+}
+.moments-content-editor .moments-content-fields:disabled .moments-content-copy-tools :is(button, small) { opacity: .5; }
+.moments-content-editor .moments-content-metadata { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px; }
+.moments-content-editor .moments-content-images { display: grid; min-width: 0; gap: 8px; margin: 0; padding: 0; }
+.moments-content-editor > input[type="file"][hidden] { display: none !important; }
+.moments-content-editor .moments-content-image-grid {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
+.moments-content-editor .moments-content-image-tile,
+.moments-content-editor .moments-content-image-add {
+  position: relative;
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  height: auto;
+  min-width: 0;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border: 0;
+  border-radius: 6px;
+  background: var(--moments-editor-hover);
+  touch-action: none;
+}
+.moments-content-editor .moments-content-image-tile { cursor: grab; }
+.moments-content-editor.is-read-only .moments-content-image-tile { cursor: zoom-in; touch-action: auto; }
+.moments-content-editor .moments-content-image-tile:focus-visible { outline: 2px solid var(--moments-editor-accent); outline-offset: 2px; }
+.moments-content-editor .moments-content-image-tile.is-dragging { z-index: 5; opacity: .55; cursor: grabbing; }
+.moments-content-editor .moments-content-image-tile > :is(img, video, span:not(.moments-live-photo-badge)),
+.moments-content-editor .moments-content-image-tile .media-privacy-preview {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  object-fit: cover;
+}
+.moments-content-editor .moments-content-image-tile :is(img, video) { width: 100%; height: 100%; object-fit: cover; }
+.moments-content-editor .moments-content-image-tile.is-external-drop-target,
+.moments-content-editor .moments-content-image-add.is-external-drag {
+  outline: 3px solid var(--moments-editor-accent);
+  outline-offset: -3px;
+}
+.moments-content-editor .moments-content-image-add {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 8px;
+  border: 1px dashed var(--moments-editor-border);
+  color: var(--moments-editor-muted);
+  background: var(--moments-editor-surface);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.moments-content-editor .moments-content-image-add:disabled { opacity: .55; cursor: wait; }
+.moments-content-editor .moments-content-image-remove {
+  position: absolute;
+  z-index: 3;
+  inset: 5px 5px auto auto;
+  display: grid;
+  place-items: center;
+  width: 25px;
+  min-width: 25px;
+  height: 25px;
+  min-height: 25px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  color: #fff;
+  background: rgb(10 10 10 / 74%);
+  cursor: pointer;
+}
+.moments-content-editor :is(.moments-emoji-trigger, .moments-fancy-trigger, .moments-caption-library-trigger) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: auto;
+  height: 28px;
+  min-height: 28px;
+  margin: 0;
+  padding: 0 8px;
+  border: 1px solid var(--moments-editor-border);
+  border-radius: 6px;
+  color: var(--moments-editor-text);
+  background: var(--moments-editor-surface);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.moments-content-editor :is(.moments-emoji-trigger, .moments-fancy-trigger, .moments-caption-library-trigger):hover { background: var(--moments-editor-hover); }
+.moments-content-editor .moments-content-slot { min-width: 0; }
+.moments-content-editor .moments-content-slot:empty { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .moments-content-editor .moments-content-image-tile { transition: none !important; }
+}

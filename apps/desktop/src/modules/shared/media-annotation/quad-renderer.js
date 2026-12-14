@@ -1,4 +1,4 @@
-import { drawPixelatedRegion } from "../../creation-studio/runtime/modules/shared/vendor/gravity-privacy-editor/1.2.0-rc.1/renderer.js";
+import { privacyRasterSize, copyPrivacyBasePixels, applyPrivacyEffect } from "./privacy-raster.mjs";
 
 export function rectangleQuad(x = 0, y = 0, width = 1, height = 1) {
   return [
@@ -32,72 +32,102 @@ export function quadBounds(points) {
   };
 }
 
-function clipQuad(context, points) {
-  context.beginPath();
-  context.moveTo(points[0].x, points[0].y);
-  points.slice(1).forEach((point) => context.lineTo(point.x, point.y));
-  context.closePath();
-  context.clip();
+// Cache image effects, not selections. Moving a corner only changes the clip.
+// A bounded URL cache also shares the exact pixels between separate img nodes
+// in the editor, lightbox, phone preview and publishing thumbnails.
+const effectCache = new Map();
+function imagePrivacyBase(source, width, height) {
+  const size = privacyRasterSize(width, height);
+  const base = { data: new Uint8ClampedArray(size.width * size.height * 4), ...size };
+  // Read bounded, unscaled source tiles. A natural-size canvas would fail on
+  // long chat captures and allocate hundreds of MB for high-resolution photos.
+  const tileLimit = 1024;
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.min(tileLimit, width);
+  canvas.height = Math.min(tileLimit, height);
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  const targetTileWidth = Math.max(1, Math.floor((tileLimit - 2) * size.width / width));
+  const targetTileHeight = Math.max(1, Math.floor((tileLimit - 2) * size.height / height));
+  for (let y = 0; y < size.height; y += targetTileHeight) {
+    const targetHeight = Math.min(targetTileHeight, size.height - y);
+    const top = Math.floor(Math.max(0, (y + .5) * height / size.height - .5));
+    const bottom = Math.min(height, Math.floor((y + targetHeight - .5) * height / size.height - .5) + 2);
+    for (let x = 0; x < size.width; x += targetTileWidth) {
+      const targetWidth = Math.min(targetTileWidth, size.width - x);
+      const left = Math.floor(Math.max(0, (x + .5) * width / size.width - .5));
+      const right = Math.min(width, Math.floor((x + targetWidth - .5) * width / size.width - .5) + 2);
+      const tileWidth = right - left, tileHeight = bottom - top;
+      context.clearRect(0, 0, tileWidth, tileHeight);
+      context.drawImage(source, left, top, tileWidth, tileHeight, 0, 0, tileWidth, tileHeight);
+      const tile = context.getImageData(0, 0, tileWidth, tileHeight);
+      copyPrivacyBasePixels({ data: tile.data, width: tileWidth, height: tileHeight, originX: left, originY: top, imageWidth: width, imageHeight: height }, base,
+        { x, y, width: targetWidth, height: targetHeight });
+    }
+  }
+  return base;
 }
 
-function drawBlurredQuadRegion(context, source, points, width, height, intensity) {
-  const strength = Math.max(2, Math.min(24, Number(intensity) || 2));
-  // The editor previews a scaled copy of the original image. A 7–12px
-  // browser blur leaves facial and garment details readable at that scale,
-  // so the strongest slider setting needs a visibly larger kernel.
-  const blurRadius = Math.min(48, 4 + (strength * 1.8));
-  context.save();
-  clipQuad(context, points);
-  context.filter = `blur(${blurRadius}px)`;
-  context.drawImage(source, 0, 0, width, height);
-  context.restore();
+function imageEffect(source, effectType, intensity) {
+  const width = source.naturalWidth || source.width;
+  const height = source.naturalHeight || source.height;
+  const key = source.currentSrc || source.src;
+  const cacheKey = key ? `${key}:${width}x${height}` : null;
+  let entry = cacheKey && effectCache.get(cacheKey);
+  if (!entry) {
+    entry = { base: imagePrivacyBase(source, width, height), effectKey: "", canvas: null };
+  }
+  if (cacheKey) {
+    effectCache.delete(cacheKey);
+    effectCache.set(cacheKey, entry);
+    while (effectCache.size > 6) effectCache.delete(effectCache.keys().next().value);
+  }
+  const effectKey = `${effectType}:${intensity}`;
+  if (entry.effectKey !== effectKey) {
+    const raster = applyPrivacyEffect(entry.base, { effect: effectType, intensity });
+    const canvas = document.createElement("canvas");
+    canvas.width = raster.width;
+    canvas.height = raster.height;
+    canvas.getContext("2d").putImageData(new ImageData(raster.data, raster.width, raster.height), 0, 0);
+    entry.canvas = canvas;
+    entry.effectKey = effectKey;
+  }
+  return entry.canvas;
+}
+
+export function renderQuadPrivacyOverlay(source, { regions = [], effectType = "blur", intensity = 12 } = {}) {
+  const effect = imageEffect(source, effectType, intensity);
+  const overlay = document.createElement("canvas");
+  overlay.width = effect.width;
+  overlay.height = effect.height;
+  const context = overlay.getContext("2d");
+  // A union alpha mask avoids winding cancellation and repeated blending when
+  // independently editable quadrilaterals overlap.
+  context.fillStyle = "#fff";
+  const seen = new Set();
+  for (const region of regions) {
+    const points = quadPixels(region.points, overlay.width, overlay.height);
+    const key = JSON.stringify(points);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    context.beginPath();
+    context.moveTo(points[0].x, points[0].y);
+    points.slice(1).forEach((point) => context.lineTo(point.x, point.y));
+    context.closePath();
+    context.fill("evenodd");
+  }
+  context.globalCompositeOperation = "source-in";
+  context.drawImage(effect, 0, 0);
+  return overlay;
 }
 
 export function drawQuadPrivacyEffect(context, source, {
-  sourceWidth,
-  sourceHeight,
-  destinationWidth,
-  destinationHeight,
-  points,
-  effectType = "blur",
-  intensity = 12,
+  sourceWidth, sourceHeight, destinationWidth, destinationHeight,
+  points, effectType = "blur", intensity = 12,
 } = {}) {
   if (!context || !source || !sourceWidth || !sourceHeight || !destinationWidth || !destinationHeight) return;
-  // Build one normalized base layer at the exact destination size first. The
-  // visible image, the selection overlay, and the blurred patch then all use
-  // the same pixels. Reading a natural-size source rectangle and scaling it
-  // into a second coordinate space is what caused the patch to drift away
-  // from the blue selection box on contain-fitted images.
-  const base = document.createElement("canvas");
-  base.width = Math.max(1, Math.round(destinationWidth));
-  base.height = Math.max(1, Math.round(destinationHeight));
-  const baseContext = base.getContext("2d");
-  if (!baseContext) return;
-  baseContext.drawImage(source, 0, 0, base.width, base.height);
-  const destinationPoints = quadPixels(points, destinationWidth, destinationHeight);
-  const sourceBounds = quadBounds(destinationPoints);
-  const destinationBounds = quadBounds(destinationPoints);
-  if (sourceBounds.width < 1 || sourceBounds.height < 1 || destinationBounds.width < 1 || destinationBounds.height < 1) return;
-
-  const patch = document.createElement("canvas");
-  patch.width = Math.max(1, Math.ceil(destinationBounds.width));
-  patch.height = Math.max(1, Math.ceil(destinationBounds.height));
-  const patchContext = patch.getContext("2d");
-  if (!patchContext) return;
-  const localSource = { x: sourceBounds.x, y: sourceBounds.y, width: sourceBounds.width, height: sourceBounds.height };
-  const localDestination = { x: 0, y: 0, width: destinationBounds.width, height: destinationBounds.height };
-  if (effectType === "pixelate") {
-    drawPixelatedRegion(patchContext, base, localSource, localDestination, intensity, "rect");
-  }
-
+  const overlay = renderQuadPrivacyOverlay(source, { regions: [{ points }], effectType, intensity });
   context.save();
-  if (effectType === "pixelate") {
-    clipQuad(context, destinationPoints);
-    context.drawImage(patch, destinationBounds.x, destinationBounds.y, destinationBounds.width, destinationBounds.height);
-  } else {
-    context.restore();
-    drawBlurredQuadRegion(context, base, destinationPoints, destinationWidth, destinationHeight, intensity);
-    return;
-  }
+  context.imageSmoothingEnabled = effectType !== "pixelate";
+  context.drawImage(overlay, 0, 0, destinationWidth, destinationHeight);
   context.restore();
 }

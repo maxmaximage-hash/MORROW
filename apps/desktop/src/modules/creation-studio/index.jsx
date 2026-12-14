@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { defineModule } from "../../platform/modules.js";
 import { App as CreationRuntimeApp } from "./runtime/App.jsx";
 import phoneTopStyles from "../shared/moments-preview/phone-top.css?inline";
+import momentsPreviewStyles from "../shared/moments-preview/styles.css?inline";
 import baseStyles from "./runtime/styles.css?inline";
 import chatStyles from "./runtime/modules/simulator/chat/chat.css?inline";
 import workspaceStyles from "./runtime/modules/shared/workspace-layout/workspace-layout.css?inline";
@@ -11,10 +12,14 @@ import privacyStyles from "./runtime/modules/shared/vendor/gravity-privacy-edito
 import textAnnotationHostStyles from "./runtime/modules/shared/text-annotation/styles.css?inline";
 import textAnnotationStyles from "./runtime/modules/shared/vendor/gravity-text-annotation/1.0.0-rc.1/text-annotation.css?inline";
 import peopleLibraryStyles from "./runtime/modules/shared/vendor/gravity-people-library/1.0.0/people-library.css?inline";
+import momentsEditorStyles from "../shared/moments-workspace/editor.css?inline";
+import originalStatusStyles from "../shared/moments-workspace/original-status.css?inline";
+import uiThemeStyles from "./ui-theme.css?inline";
 
 const creationStyles = [
   baseStyles.replaceAll(":root", ":host"),
   phoneTopStyles,
+  momentsPreviewStyles,
   workspaceStyles,
   textAnnotationHostStyles,
   chatStyles,
@@ -22,6 +27,9 @@ const creationStyles = [
   privacyStyles,
   textAnnotationStyles,
   peopleLibraryStyles,
+  uiThemeStyles,
+  momentsEditorStyles,
+  originalStatusStyles,
 ].join("\n");
 
 export const creationStudioModule = defineModule({
@@ -32,7 +40,7 @@ export const creationStudioModule = defineModule({
   description: "朋友圈与聊天创作工具，以及生成图片进入 MORROW 根资产编辑器的交接能力。",
 });
 
-export function CreationStudio({ onCreateAsset, canonicalAsset, onCanonicalChange, entryWorkspace, lockWorkspace = false }) {
+export function CreationStudio({ onCreateAsset, canonicalAsset, onCanonicalChange, entryWorkspace, lockWorkspace = false, uiTheme = "light" }) {
   const hostRef = useRef(null);
   const onCreateAssetRef = useRef(onCreateAsset);
   const [mountNode, setMountNode] = useState(null);
@@ -67,7 +75,7 @@ export function CreationStudio({ onCreateAsset, canonicalAsset, onCanonicalChang
   }, []);
 
   return (
-    <div className="morrow-creation-runtime" ref={hostRef}>
+    <div className="morrow-creation-runtime" data-ui-theme={uiTheme === "dark" ? "dark" : "light"} ref={hostRef}>
       {mountNode && createPortal(
         <CreationRuntimeApp
           embedded

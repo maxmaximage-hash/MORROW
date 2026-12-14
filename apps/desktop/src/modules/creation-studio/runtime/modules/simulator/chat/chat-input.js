@@ -1,12 +1,12 @@
 export function firstDroppedImage(files = []) {
-  return Array.from(files || []).find((file) => String(file?.type || "").startsWith("image/")) || null;
+  return Array.from(files || []).find((file) => String(file?.type || "").startsWith("image/") || /\.(?:livp|libp)$/i.test(String(file?.name || ""))) || null;
 }
 
-export function dataTransferHasImage(items = []) {
-  return Array.from(items || []).some((item) => (
-    item?.kind === "file"
-    && String(item?.type || "").startsWith("image/")
-  ));
+export function dataTransferHasImage(items = [], types = []) {
+  // MIME is not reliable before native drop. firstDroppedImage validates the
+  // exposed file afterwards, so arbitrary documents never become messages.
+  return Array.from(types || []).includes("Files")
+    || Array.from(items || []).some((item) => item?.kind === "file");
 }
 
 export function eventOccurredWithin(event, node) {

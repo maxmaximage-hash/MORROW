@@ -23,7 +23,13 @@ const documentFile = { name: "brief.pdf", type: "application/pdf" };
 assert.equal(firstDroppedImage([documentFile, photo]), photo, "外部拖入应选择首张图片");
 assert.equal(firstDroppedImage([documentFile]), null, "非图片拖入不得误生成图片消息");
 assert.equal(dataTransferHasImage([{ kind: "string", type: "text/plain" }, { kind: "file", type: "image/png" }]), true);
-assert.equal(dataTransferHasImage([{ kind: "file", type: "application/pdf" }]), false);
+assert.equal(dataTransferHasImage([{ kind: "file", type: "application/pdf" }]), true, "Protected drag phase is permissive; firstDroppedImage rejects documents on drop");
+assert.equal(dataTransferHasImage([], ["Files"]), true);
+assert.equal(dataTransferHasImage([{ kind: "file", type: "application/x-max-live-photo" }]), true);
+assert.equal(dataTransferHasImage([{ kind: "file", type: "application/x-other-photo-package" }]), true);
+assert.equal(dataTransferHasImage([{ kind: "string", type: "text/plain" }]), false);
+const livePhoto = { name: "photo.livp", type: "application/x-max-live-photo" };
+assert.equal(firstDroppedImage([documentFile, livePhoto]), livePhoto);
 
 const shadowMenu = { contains: () => false };
 const retargetedEvent = { target: {}, composedPath: () => [{}, shadowMenu, {}] };

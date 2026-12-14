@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import editorStyles from "../../shared/vendor/gravity-watermark-editor/1.1.2/editor.css?raw";
+import uiThemeStyles from "./ui-theme.css?raw";
 import watermarkSchemaSource from "../../shared/vendor/gravity-watermark-editor/1.1.2/schema.js?raw";
 import watermarkPresetsSource from "../../shared/vendor/gravity-watermark-editor/1.1.2/presets.js?raw";
 import watermarkBrowserSource from "../../shared/vendor/gravity-watermark-editor/1.1.2/browser.js?raw";
@@ -191,6 +192,7 @@ async function initializeSharedEditor(frame, state, previewImages, onCommit, onC
     .morrow-watermark-embedded>.grid{align-items:start}
     .morrow-watermark-embedded .preview-card{position:sticky;top:0}
     .morrow-watermark-embedded .preview-stage{overflow:hidden}
+    ${uiThemeStyles}
   </style></head><body><main class="morrow-watermark-embedded">
     <div class="grid">
       <section class="card preview-card">
@@ -214,6 +216,7 @@ async function initializeSharedEditor(frame, state, previewImages, onCommit, onC
     </div>
   </main></body></html>`);
   frameDocument.close();
+  frameDocument.documentElement.dataset.uiTheme = document.documentElement.dataset.uiTheme || "light";
 
   frameWindow.config = config;
   frameWindow.FALLBACK_FONTS = FALLBACK_FONTS.slice();
@@ -382,6 +385,13 @@ export function WatermarkSettingsDialog({ value, onChange, onClose, previewImage
     let cancelled = false;
     const frame = frameRef.current;
     if (!frame) return undefined;
+    const syncUiTheme = () => {
+      if (frame.contentDocument?.documentElement) {
+        frame.contentDocument.documentElement.dataset.uiTheme = document.documentElement.dataset.uiTheme || "light";
+      }
+    };
+    const themeObserver = new MutationObserver(syncUiTheme);
+    themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-ui-theme"] });
     const initialize = () => {
       initializeSharedEditor(
         frame,
@@ -401,6 +411,7 @@ export function WatermarkSettingsDialog({ value, onChange, onClose, previewImage
     window.addEventListener("keydown", handleEscape);
     return () => {
       cancelled = true;
+      themeObserver.disconnect();
       frame.removeEventListener("load", initialize);
       window.removeEventListener("keydown", handleEscape);
     };

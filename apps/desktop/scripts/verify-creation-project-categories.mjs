@@ -46,7 +46,7 @@ const required = [
   [runtime, "library-project-category-select", "项目卡片分类选择"],
   [runtime, "async function assignProjectCategory", "项目卡片归类处理"],
   [runtime, "project-group-header", "分类大纲分组"],
-  [runtime, "draggable={!isChat && !openingId}", "项目拖动排序"],
+  [runtime, "draggable={!isChat && !openingId && !pinSavingId}", "项目拖动排序"],
   [runtime, "该分类还没有项目", "分类筛选空态"],
   [styles, ".project-category-toolbar", "分类管理样式"],
   [styles, ".project-group-header", "分类大纲样式"],

@@ -1,0 +1,307 @@
+/* Application chrome is themed independently from generated phone content. */
+:host([data-ui-theme="dark"]) {
+  color-scheme: dark;
+  color: var(--ui-text, #f2f2f2);
+  background: var(--ui-bg, #121212);
+  --workspace-module-background: var(--ui-bg, #121212);
+  --workspace-drag-handle-color: var(--ui-subtle, #929292);
+  --workspace-drag-handle-background: var(--ui-surface, #1b1b1b);
+  --workspace-drag-handle-border-hover: var(--ui-accent, #d6b474);
+  --workspace-drag-handle-color-hover: var(--ui-accent, #d6b474);
+  --workspace-drag-handle-background-hover: var(--ui-raised, #252525);
+  --gravity-privacy-panel-text: var(--ui-text, #f2f2f2);
+  --gravity-privacy-panel-background: var(--ui-surface, #1b1b1b);
+}
+
+/* Native controls inside previews retain the selected output theme. */
+.phone-screen.theme-light,
+.wechat-chat-screen.theme-light { color-scheme: light; }
+.phone-screen.theme-dark,
+.wechat-chat-screen.theme-dark { color-scheme: dark; }
+
+:host([data-ui-theme="dark"]) :is(.app-shell, .workspace, .preview-column, .chat-workspace, .chat-preview-column) {
+  background: var(--ui-bg);
+}
+
+:host([data-ui-theme="dark"]) :is(.app-header, .preview-heading, .editor-tabs, .chat-editor-heading, .chat-archive-settings) {
+  color: var(--ui-text);
+  border-color: var(--ui-border);
+  background: var(--ui-surface);
+}
+
+:host([data-ui-theme="dark"]) :is(.editor-panel, .chat-editor-panel, .chat-privacy-panel, .library-modal, .project-copy-dialog, .export-destination-modal, .crop-modal, .chat-archive-modal, .chat-new-record-dialog, .chat-back-count-dialog, .gravity-people-library-dialog, .gravity-people-library-picker) {
+  color: var(--ui-text);
+  border-color: var(--ui-border);
+  background: var(--ui-surface);
+}
+
+:host([data-ui-theme="dark"]) :is(.editor-panel, .preview-column, .chat-editor-panel, .chat-privacy-panel, .form-section + .form-section, .crop-header, .crop-actions, .chat-archive-modal > header, .chat-new-record-dialog > header, .chat-new-record-dialog > footer, .chat-back-count-dialog > header, .chat-back-count-dialog > footer) {
+  border-color: var(--ui-border);
+}
+
+:host([data-ui-theme="dark"]) :is(.date-reflow-panel, .series-mode-panel, .post-row, .project-category-toolbar, .library-location, .library-project, .social-post-summary, .selected-likes, .comment-editor-list > div, .canonical-tag-panel, .post-copy-source, .post-copy-target, .chat-layer, .chat-identity-field, .chat-sender-input, .chat-history-editor, .chat-media-ready, .chat-archive-item, .gravity-people-library-source, .gravity-people-library-row, .gravity-people-library-grid > button) {
+  color: var(--ui-text);
+  border-color: var(--ui-border);
+  background: var(--ui-raised);
+}
+
+:host([data-ui-theme="dark"]) :is(.post-row.active, .library-project:hover, .post-copy-target.is-selected, .chat-identity-field:focus-within, .gravity-people-library-grid > button:hover) {
+  border-color: var(--ui-accent);
+  background: var(--ui-hover);
+}
+
+:host([data-ui-theme="dark"]) :is(.library-empty, .project-group-empty, .editor-empty, .gravity-people-library-empty, .chat-history-editor.is-empty) {
+  color: var(--ui-subtle);
+  border-color: var(--ui-border);
+  background: transparent;
+}
+
+:host([data-ui-theme="dark"]) :is(.field input, .field textarea, .field select, .date-picker-field > button, .date-reflow-panel input, .date-reflow-panel select, .project-title input, .project-copy-dialog input, .library-project-category-select, .post-copy-search, .post-copy-search input, .comment-compose select, .comment-compose textarea, .canonical-tag-create input, .chat-identity-field input, .chat-time-fields input, .chat-sender-input textarea, .chat-live-input input, .chat-history-editor input, .chat-history-editor textarea, .chat-history-transfer select, .chat-back-count-copy input, .gravity-people-library-search, .gravity-people-library-search input) {
+  color: var(--ui-text);
+  border-color: var(--ui-border);
+  background: var(--ui-bg);
+  accent-color: var(--ui-accent);
+}
+
+:host([data-ui-theme="dark"]) :is(.post-copy-search input, .gravity-people-library-search input, .project-title input) {
+  background: transparent;
+}
+
+:host([data-ui-theme="dark"]) :is(.field input, .field textarea, .field select, .date-picker-field > button, .project-title input, .project-copy-dialog input, .canonical-tag-create input, .chat-identity-field input, .chat-time-fields input, .chat-sender-input textarea, .chat-live-input input, .chat-history-editor input, .chat-history-editor textarea, .chat-back-count-copy input):focus {
+  border-color: var(--ui-accent);
+  box-shadow: 0 0 0 2px rgb(214 180 116 / 18%);
+}
+
+:host([data-ui-theme="dark"]) :is(.field input, .field textarea, .project-copy-dialog input, .post-copy-search input, .canonical-tag-create input, .chat-editor-panel input, .chat-editor-panel textarea, .gravity-people-library-search input)::placeholder {
+  color: var(--ui-subtle);
+}
+
+:host([data-ui-theme="dark"]) :is(.header-actions button, .preview-heading button, .date-reflow-panel > div button, .date-picker-field > button, .library-open-file, .library-location button, .library-close, .library-project-actions button, .project-copy-dialog header > button, .project-copy-dialog footer button, .project-category-filters > button, .project-category-filter, .crop-header button, .crop-actions button, .moments-emoji-trigger, .moments-fancy-trigger, .moments-fancy-styles button, .canonical-tag-options > button, .canonical-selected-tags > button, .chat-identity-heading button, .chat-swap-button, .chat-control-button, .chat-sender-controls > button:first-child, .chat-attachment-menu button, .chat-history-editor > header > button, .chat-history-typebar button, .chat-history-typebar label, .chat-history-actions button, .chat-archive-modal > header > button, .chat-archive-actions button, .chat-new-record-dialog > header > button, .chat-new-record-dialog > footer button, .chat-back-count-dialog > header > button, .chat-back-count-dialog > footer button, .gravity-people-library-header > button, .gravity-people-library-picker > header > button, .gravity-people-library-filters button, .gravity-people-library-picker-filters button, .gravity-people-library-readonly-action) {
+  color: var(--ui-text);
+  border-color: var(--ui-border);
+  background: var(--ui-raised);
+}
+
+:host([data-ui-theme="dark"]) :is(.header-actions button, .preview-heading button, .library-project-actions button, .project-copy-dialog footer button, .chat-identity-heading button, .chat-swap-button, .chat-control-button, .gravity-people-library-filters button, .gravity-people-library-picker-filters button):hover {
+  border-color: var(--ui-muted);
+  background: var(--ui-hover);
+}
+
+:host([data-ui-theme="dark"]) :is(.header-actions .primary, .header-actions .morrow-import-action, .preview-heading button.is-active, .date-reflow-panel > div .primary, .library-new, .library-project-actions button:first-child, .project-copy-dialog footer .primary, .project-category-filters > button.is-active, .project-category-filter.is-active, .crop-actions .crop-confirm, .moments-fancy-panel > footer button, .social-generate, .publish-action, .comment-compose button, .canonical-tag-create button, .chat-send-button, .chat-history-actions .primary, .chat-preview-actions button.is-active, .chat-archive-settings > button, .chat-archive-actions button:first-child, .chat-new-record-dialog > footer button.primary, .chat-back-count-dialog > footer button.primary, .gravity-people-library-refresh, .gravity-people-library-filters button.active, .gravity-people-library-picker-filters button.active) {
+  color: var(--ui-accent-text);
+  border-color: var(--ui-accent);
+  background: var(--ui-accent);
+}
+
+:host([data-ui-theme="dark"]) :is(.library-project-actions button.danger, .project-category-filter > .project-category-tool.danger, .chat-history-actions .danger, .chat-archive-actions button.danger, .chat-back-count-dialog > footer button.danger, .chat-privacy-layer-actions > button.danger, .chat-highlight-controls > button.danger, .gravity-privacy-layer-actions > button.danger) {
+  color: #ffb4ac;
+  border-color: #6c3d3a;
+  background: #442b2d;
+}
+
+:host([data-ui-theme="dark"]) :is(.header-actions .primary.save-error, .canonical-sync-error) {
+  color: #ffb4ac;
+  border-color: #6c3d3a;
+  background: #442b2d;
+}
+
+:host([data-ui-theme="dark"]) :is(.project-copy-error, .series-warning, .project-save-status.is-error, .canonical-sync-state.is-error > small, .canonical-sync-state.is-conflict > small, .chat-back-count-copy small.is-error, .comment-editor-list button.danger) {
+  color: #ffb4ac;
+}
+
+:host([data-ui-theme="dark"]) :is(.project-save-status, .gravity-people-library-source > svg) { color: #86d9ad; }
+:host([data-ui-theme="dark"]) :is(.project-save-status.is-saving, .gravity-people-library-source.is-stale > svg) { color: var(--ui-accent); }
+:host([data-ui-theme="dark"]) .gravity-people-library-source.is-source-unavailable > svg { color: #ffb4ac; }
+
+:host([data-ui-theme="dark"]) :is(.field > span, .product-mode-title, .post-main strong, .project-category-heading, .post-copy-source strong, .post-copy-target strong, .canonical-sync-state > span, .canonical-tag-panel > header span, .chat-editor-heading strong, .chat-layer-title strong, .chat-sender-input header strong, .chat-privacy-panel-heading strong, .gravity-text-panel-heading strong, .chat-history-editor.is-empty strong, .chat-archive-empty strong) {
+  color: var(--ui-text);
+}
+
+:host([data-ui-theme="dark"]) :is(.brand em, .brand-name small, .product-mode-title span, .project-title span, .section-heading > div > span, .section-heading p, .date-reflow-panel label, .date-reflow-custom-interval em, .date-reflow-panel small, .field > span small, .series-mode-panel span, .post-sequence-number, .post-main span, .preview-heading small, .library-header span, .library-location span, .library-project-main small, .library-project-meta small, .project-copy-dialog p, .project-copy-dialog label, .post-copy-source span, .post-copy-target small, .social-post-summary span, .comments-heading > span, .comment-person-selectors span, .crop-header span, .crop-workspace > p, .crop-controls label span, .canonical-moments-title span, .canonical-sync-state, .canonical-tag-panel > header small, .canonical-selected-tags > span, .moments-fancy-panel > footer small, .chat-editor-heading small, .chat-layer-title small, .chat-identity-heading span, .chat-time-fields > label, .chat-time-fields > label > div span, .chat-time-end, .chat-sender-input header span, .chat-live-input em, .chat-transfer-input > span, .chat-history-voice label, .chat-history-voice label em, .chat-history-transfer > label, .chat-history-transfer b, .chat-privacy-panel-heading small, .chat-privacy-panel-section > label, .chat-privacy-intensity, .chat-privacy-intensity b, .chat-highlight-controls label, .chat-archive-modal > header small, .chat-archive-settings small, .chat-archive-people small, .chat-archive-meta, .chat-archive-meta small, .chat-new-record-copy p, .chat-back-count-copy label, .chat-back-count-copy small, .gravity-people-library-header span, .gravity-people-library-source span, .gravity-people-library-person span, .gravity-people-library-empty) {
+  color: var(--ui-muted);
+}
+
+:host([data-ui-theme="dark"]) :is(.text-button, .post-drag, .icon-button, .library-project-icon, .library-project-drag-handle, .library-location > svg, .comment-editor-list button) {
+  color: var(--ui-muted);
+}
+
+:host([data-ui-theme="dark"]) .editor-tabs button { color: var(--ui-muted); }
+:host([data-ui-theme="dark"]) .editor-tabs button.active { color: var(--ui-text); }
+:host([data-ui-theme="dark"]) .editor-tabs button.active::after { background: var(--ui-accent); }
+:host([data-ui-theme="dark"]) .product-mode-switch { border-color: var(--ui-border); background: var(--ui-bg); }
+:host([data-ui-theme="dark"]) .product-mode-switch button { color: var(--ui-muted); }
+:host([data-ui-theme="dark"]) .product-mode-switch button.active { color: var(--ui-text); background: var(--ui-raised); }
+
+:host([data-ui-theme="dark"]) :is(.asset-uploader, .add-image) {
+  color: var(--ui-muted);
+  border-color: var(--ui-border);
+  background: var(--ui-raised);
+}
+
+:host([data-ui-theme="dark"]) :is(.upload-thumb, .post-mini-grid, .post-mini-grid-empty, .library-project-icon, .gravity-people-library-avatar-missing, .chat-identity-avatar, .chat-sender-avatar-placeholder, .chat-history-media, .chat-time-result, .chat-history-editor > header span, .chat-layer-title > span, .chat-archive-meta span, .gravity-people-library-readonly, .mode-switch) {
+  color: var(--ui-muted);
+  border-color: var(--ui-border);
+  background: var(--ui-bg);
+}
+
+:host([data-ui-theme="dark"]) :is(.asset-uploader.is-external-drag, .add-image.is-external-drag, .chat-sender-input.is-image-dragging) {
+  color: #86d9ad;
+  border-color: #407d5d;
+  background: #203b2e;
+}
+
+:host([data-ui-theme="dark"]) :is(.series-mode-panel.is-active, .chat-continuous-switch.is-active) { color: #e6cd9d; border-color: var(--ui-accent); background: #3b3222; }
+:host([data-ui-theme="dark"]) .series-mode-panel.is-active .mode-switch { color: var(--ui-accent-text); background: var(--ui-accent); }
+:host([data-ui-theme="dark"]) .chat-continuous-switch i { background: var(--ui-border); }
+:host([data-ui-theme="dark"]) .chat-continuous-switch i::after { background: var(--ui-text); }
+:host([data-ui-theme="dark"]) .chat-continuous-switch.is-active i { background: var(--ui-accent); }
+
+:host([data-ui-theme="dark"]) .project-category-add {
+  color: var(--ui-text) !important;
+  background: var(--ui-raised) !important;
+}
+
+:host([data-ui-theme="dark"]) .project-group-header {
+  color: var(--ui-text);
+  border-color: var(--ui-border);
+  border-left-color: var(--ui-accent);
+  background: var(--ui-raised);
+}
+
+:host([data-ui-theme="dark"]) .project-group:nth-child(3n + 2) .project-group-header { border-left-color: var(--ui-accent); background: #2b2b2b; }
+:host([data-ui-theme="dark"]) .project-group:nth-child(3n + 3) .project-group-header { border-left-color: var(--ui-accent); background: #232323; }
+:host([data-ui-theme="dark"]) .project-group:nth-child(3n + 4) .project-group-header { border-left-color: var(--ui-accent); background: #2e2e2e; }
+:host([data-ui-theme="dark"]) :is(.project-group-header small, .project-group-header > span:last-child) { color: var(--ui-muted); }
+:host([data-ui-theme="dark"]) .project-category-filter.is-active > .project-category-tool { color: var(--ui-accent-text); }
+
+:host([data-ui-theme="dark"]) :is(.project-context-menu, .post-copy-context-menu, .moments-emoji-panel, .moments-fancy-panel, .chat-attachment-menu) {
+  color: var(--ui-text);
+  border-color: var(--ui-border);
+  background: var(--ui-raised);
+  box-shadow: 0 14px 34px rgb(0 0 0 / 35%);
+}
+
+:host([data-ui-theme="dark"]) :is(.project-context-menu button, .post-copy-context-menu button) { color: var(--ui-text); }
+:host([data-ui-theme="dark"]) :is(.project-context-menu button:hover, .project-context-menu button:focus-visible, .post-copy-context-menu button:hover, .post-copy-context-menu button:focus-visible, .moments-emoji-grid button:hover) { background: var(--ui-hover); }
+:host([data-ui-theme="dark"]) .library-project-pin { color: var(--ui-accent); }
+:host([data-ui-theme="dark"]) :is(.moments-emoji-panel > header span, .moments-fancy-panel > header span) { color: var(--ui-text); }
+:host([data-ui-theme="dark"]) :is(.moments-emoji-panel > header button, .moments-fancy-panel > header button) { color: var(--ui-muted); background: var(--ui-hover); }
+:host([data-ui-theme="dark"]) .moments-emoji-panel > nav { border-color: var(--ui-border); }
+:host([data-ui-theme="dark"]) .moments-emoji-panel > nav button.active { background: #3b3222; box-shadow: inset 0 0 0 1px var(--ui-accent); }
+:host([data-ui-theme="dark"]) .moments-fancy-panel > p { color: var(--ui-text); border-color: var(--ui-border); background: var(--ui-bg); }
+:host([data-ui-theme="dark"]) .moments-fancy-styles button.active { color: #e6cd9d; border-color: var(--ui-accent); background: #3b3222; }
+
+:host([data-ui-theme="dark"]) .export-destination-option {
+  color: var(--ui-text);
+  border-color: var(--ui-border);
+  background: var(--ui-raised);
+}
+:host([data-ui-theme="dark"]) .export-destination-option:hover { border-color: var(--ui-muted); background: var(--ui-hover); }
+:host([data-ui-theme="dark"]) .export-destination-option > span { color: var(--ui-text); background: var(--ui-bg); }
+:host([data-ui-theme="dark"]) .export-destination-option small { color: var(--ui-muted); }
+
+:host([data-ui-theme="dark"]) :is(.reply-target, .canonical-selected-tags > button) { color: #e6cd9d; border-color: var(--ui-accent); background: #3b3222; }
+:host([data-ui-theme="dark"]) :is(.comment-editor-list strong, .icon-button.social:hover) { color: var(--ui-accent); }
+:host([data-ui-theme="dark"]) .ratio-output span:first-child { color: var(--ui-accent); }
+:host([data-ui-theme="dark"]) .ratio-output span:last-child { color: var(--ui-muted); }
+:host([data-ui-theme="dark"]) .ratio-slider::before { background: var(--ui-border); }
+:host([data-ui-theme="dark"]) .ratio-slider > span { background: var(--ui-accent); }
+
+:host([data-ui-theme="dark"]) :is(.chat-layer-title > span, .chat-continuous-switch, .chat-privacy-tool-group, .chat-privacy-selection-mode button, .chat-privacy-smart-group button, .chat-privacy-layer-actions > button, .chat-highlight-toggle, .chat-highlight-controls > button, .chat-privacy-panel-heading button, .chat-text-panel-close) {
+  color: var(--ui-muted);
+  border-color: var(--ui-border);
+  background: var(--ui-raised);
+}
+
+:host([data-ui-theme="dark"]) :is(.chat-info-layer .chat-time-fields, .chat-privacy-panel-section) { border-color: var(--ui-border); }
+:host([data-ui-theme="dark"]) .chat-privacy-tool-group button { color: var(--ui-muted); }
+:host([data-ui-theme="dark"]) :is(.chat-privacy-tool-group button.is-active, .chat-privacy-layer-actions > button.is-active, .chat-privacy-smart-group button.is-active, .chat-highlight-toggle.is-active) { color: var(--ui-accent-text); background: var(--ui-accent); }
+:host([data-ui-theme="dark"]) .chat-privacy-check { color: var(--ui-accent-text); border-color: var(--ui-muted); background: var(--ui-accent); }
+:host([data-ui-theme="dark"]) :is(.chat-privacy-intensity input, .chat-highlight-controls label input[type="range"], .crop-controls input, .post-copy-target input) { accent-color: var(--ui-accent); }
+:host([data-ui-theme="dark"]) .chat-highlight-controls label input[type="color"] { border-color: var(--ui-border); background: var(--ui-bg); }
+
+:host([data-ui-theme="dark"]) :is(.gravity-people-library-list > .gravity-people-library-empty, .gravity-people-library-search) { border-color: var(--ui-border); }
+:host([data-ui-theme="dark"]) :is(.editor-scroll, .library-list, .chat-editor-scroll, .chat-privacy-panel-inner, .chat-text-panel-inner) { scrollbar-color: var(--ui-border) transparent; }
+
+/* Shared editor controls live inside this ShadowRoot as well as in root dialogs. */
+:host([data-ui-theme="dark"]) :is(.gravity-font-picker, .gravity-text-panel, .gravity-privacy-panel-inner) { color: var(--ui-text); }
+:host([data-ui-theme="dark"]) :is(.gravity-font-picker-button, .gravity-font-picker-arrow, .gravity-font-picker-menu, .gravity-font-option-row, .gravity-text-presets) {
+  color: var(--ui-text);
+  border-color: var(--ui-border);
+  background: var(--ui-raised);
+}
+
+:host([data-ui-theme="dark"]) .gravity-font-group-label {
+  color: var(--ui-muted);
+  border-color: var(--ui-border);
+  background: var(--ui-surface);
+}
+
+:host([data-ui-theme="dark"]) .gravity-font-option { color: var(--ui-text); }
+:host([data-ui-theme="dark"]) .gravity-font-favorite-toggle { color: var(--ui-subtle); }
+:host([data-ui-theme="dark"]) .gravity-font-option-row:hover { background: var(--ui-hover); }
+:host([data-ui-theme="dark"]) .gravity-font-option-row.active { background: var(--ui-accent); }
+:host([data-ui-theme="dark"]) .gravity-font-option-row.active :is(.gravity-font-option, .gravity-font-favorite-toggle) { color: var(--ui-accent-text); background: transparent; }
+:host([data-ui-theme="dark"]) .gravity-font-favorite-toggle.is-favorite { color: var(--ui-accent); }
+:host([data-ui-theme="dark"]) .gravity-font-favorite-toggle:hover { color: #e6cd9d; background: #3b3222; }
+:host([data-ui-theme="dark"]) .gravity-font-option-row.active .gravity-font-favorite-toggle.is-favorite { color: var(--ui-accent-text); }
+:host([data-ui-theme="dark"]) :is(.gravity-font-picker-button, .gravity-font-picker-arrow):focus { border-color: var(--ui-accent); outline-color: #3b3222; }
+
+:host([data-ui-theme="dark"]) :is(.gravity-text-controls label, .gravity-text-panel > p, .gravity-text-range > b, .gravity-text-stroke-join > span, .gravity-privacy-panel-heading small, .gravity-privacy-panel-section > label, .gravity-privacy-intensity) { color: var(--ui-muted); }
+:host([data-ui-theme="dark"]) .gravity-text-section > h3 { color: var(--ui-text); }
+:host([data-ui-theme="dark"]) .gravity-text-section-heading { color: var(--ui-text) !important; }
+:host([data-ui-theme="dark"]) :is(.gravity-text-section, .gravity-privacy-panel-section) { border-color: var(--ui-border); }
+
+:host([data-ui-theme="dark"]) :is(.gravity-text-controls input:not([type="range"]):not([type="checkbox"]), .gravity-text-controls select, .gravity-text-controls textarea, .gravity-text-preset-dialog input) {
+  color: var(--ui-text);
+  border-color: var(--ui-border);
+  background: var(--ui-bg);
+}
+
+:host([data-ui-theme="dark"]) :is(.gravity-text-controls input, .gravity-text-controls select, .gravity-text-controls textarea):focus {
+  border-color: var(--ui-accent);
+  box-shadow: 0 0 0 2px rgb(214 180 116 / 18%);
+}
+
+:host([data-ui-theme="dark"]) .gravity-text-color-field.is-active { color: var(--ui-text); }
+:host([data-ui-theme="dark"]) .gravity-text-color-field.is-active input[type="color"] { border-color: var(--ui-accent) !important; }
+
+:host([data-ui-theme="dark"]) :is(.gravity-text-panel-heading button, .gravity-text-layer-actions button, .gravity-text-preset-actions button, .gravity-text-preset-dialog button, .gravity-privacy-panel-heading button, .gravity-privacy-selection-mode button, .gravity-privacy-smart-group button, .gravity-privacy-layer-actions > button) {
+  color: var(--ui-text);
+  border-color: var(--ui-border);
+  background: var(--ui-raised);
+}
+
+:host([data-ui-theme="dark"]) :is(.gravity-text-segmented, .gravity-text-stroke-join > div, .gravity-privacy-tool-group) { background: var(--ui-raised); }
+:host([data-ui-theme="dark"]) :is(.gravity-text-segmented button, .gravity-text-stroke-join button, .gravity-privacy-tool-group button) { color: var(--ui-muted); }
+:host([data-ui-theme="dark"]) :is(.gravity-text-segmented button.is-active, .gravity-text-stroke-join button.is-active, .gravity-text-preset-dialog button:last-child, .gravity-privacy-tool-group button.is-active, .gravity-privacy-smart-group button.is-active, .gravity-privacy-layer-actions > button.is-active) { color: var(--ui-accent-text); background: var(--ui-accent); }
+:host([data-ui-theme="dark"]) .gravity-privacy-check { color: var(--ui-accent-text); border-color: var(--ui-muted); background: var(--ui-accent); }
+:host([data-ui-theme="dark"]) .gravity-privacy-intensity input { accent-color: var(--ui-accent); }
+:host([data-ui-theme="dark"]) .gravity-text-range input[type="range"]::-webkit-slider-runnable-track { background: var(--ui-border); }
+:host([data-ui-theme="dark"]) .gravity-text-range input[type="range"]::-webkit-slider-thumb { background: var(--ui-accent); box-shadow: 0 0 0 2px var(--ui-surface); }
+
+:host([data-ui-theme="dark"]) :is(.gravity-privacy-layer-actions > button.danger, .gravity-text-delete) { color: #ffb4ac; background: #442b2d; }
+:host([data-ui-theme="dark"]) :is(.chat-sender-controls > button:first-child.active, .chat-history-typebar .active) { color: #e6cd9d; border-color: var(--ui-accent); background: #3b3222; }
+
+:host([data-ui-theme="dark"]) :is(.media-annotation-panel-inner, .media-annotation-text-panel) { color: var(--ui-text); background: var(--ui-surface); }
+:host([data-ui-theme="dark"]) :is(.media-annotation-panel-heading small, .media-annotation-panel-section > label, .media-annotation-intensity, .media-annotation-help) { color: var(--ui-muted); }
+:host([data-ui-theme="dark"]) .media-annotation-panel-section { border-color: var(--ui-border); }
+:host([data-ui-theme="dark"]) :is(.media-annotation-panel-heading button, .media-annotation-panel-section button, .media-annotation-mode-tabs, .media-annotation-effect-tabs) { color: var(--ui-text); border-color: var(--ui-border); background: var(--ui-raised); }
+:host([data-ui-theme="dark"]) :is(.media-annotation-mode-tabs button, .media-annotation-effect-tabs button) { color: var(--ui-muted); }
+:host([data-ui-theme="dark"]) :is(.media-annotation-toggle.is-active, .media-annotation-mode-tabs button.is-active, .media-annotation-effect-tabs button.is-active) { color: var(--ui-accent-text); background: var(--ui-accent); }
+:host([data-ui-theme="dark"]) .media-annotation-panel-section button.danger { color: #ffb4ac; background: #442b2d; }
+:host([data-ui-theme="dark"]) .media-annotation-intensity input { accent-color: var(--ui-accent); }
+
+:host([data-ui-theme="dark"]) :is(.post-copy-search, .gravity-people-library-search):focus-within { border-color: var(--ui-accent); box-shadow: 0 0 0 2px rgb(214 180 116 / 18%); }
+:host([data-ui-theme="dark"]) .library-project-category-select:focus { border-color: var(--ui-accent); outline-color: var(--ui-accent); }
+:host([data-ui-theme="dark"]) :is(.header-actions button, .preview-heading button, .library-modal button, .project-copy-dialog button, .crop-modal button, .chat-editor-panel button, .chat-privacy-panel button, .gravity-privacy-panel-inner button, .gravity-text-panel button):focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
+:host([data-ui-theme="dark"]) .chat-transfer-collect-editor { color: var(--ui-accent-text); background: var(--ui-accent); }
+:host([data-ui-theme="dark"]) :is(.publish-action, .chat-send-button):hover { color: var(--ui-accent-text); background: #e6cd9d; }
+:host .creation-shadow-mount > .app-shell > .app-header {
+  display: flex;
+  justify-content: space-between;
+}
+
+:host .app-header :is(.product-mode-title, .header-actions) { flex-shrink: 0; }
+:host .app-header .header-actions button { flex-shrink: 0; white-space: nowrap; }
+

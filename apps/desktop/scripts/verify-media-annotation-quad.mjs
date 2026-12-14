@@ -1,13 +1,7 @@
 import assert from "node:assert/strict";
 import sharp from "sharp";
-import fs from "node:fs";
-import path from "node:path";
 import mediaAnnotationNode from "../src/modules/shared/media-annotation/quad-node.cjs";
 import { normalizeMediaAnnotationRecipe } from "../src/modules/shared/media-annotation/index.mjs";
-
-const browserRenderer = fs.readFileSync(path.resolve(decodeURIComponent(new URL("../src/modules/shared/media-annotation/quad-renderer.js", import.meta.url).pathname)), "utf8");
-assert.match(browserRenderer, /baseContext\.drawImage\(source, 0, 0, base\.width, base\.height\)/, "浏览器预览必须先建立与目标画布同尺寸的底图");
-assert.match(browserRenderer, /const sourceBounds = quadBounds\(destinationPoints\)/, "模糊取样和四边形绘制必须共享同一目标坐标系");
 
 const width = 180;
 const height = 120;
@@ -50,6 +44,87 @@ const privacySample = { left: 95, top: 65, width: 15, height: 15 };
 const samplePixels = async (buffer) => sharp(buffer).extract(privacySample).ensureAlpha().raw().toBuffer();
 assert.deepEqual(await samplePixels(rendered.buffer), await samplePixels(privacyOnly.buffer), "文字合成后必须保留同一区域的隐私像素");
 assert.notDeepEqual(await samplePixels(privacyOnly.buffer), await samplePixels(input), "用于隐私回归的底图必须包含被实际打码的不同像素");
+
+const rectangle = (left, top, right, bottom, id = 'region') => ({
+  id, points: [{ x: left, y: top }, { x: right, y: top }, { x: right, y: bottom }, { x: left, y: bottom }],
+});
+const fullRegion = rectangle(0, 0, 1, 1);
+const privacyRecipe = (effect, intensity, regions = [fullRegion]) => ({ privacy: { enabled: true, effect, intensity, regions } });
+const renderPrivacy = async (source, effect, intensity, regions) => (await mediaAnnotationNode.renderMediaAnnotationBuffer(source, privacyRecipe(effect, intensity, regions))).buffer;
+
+// Region size and aspect ratio must never change the image's effect pixels.
+// Compare small horizontal and tall vertical selections to the same pixels
+// in a full-image effect, including selections touching the image boundary.
+const strips = [rectangle(0, 0, 1, .2, 'short'), rectangle(0, .3, .2, 1, 'tall')];
+const rawRgba = async (buffer) => sharp(buffer).ensureAlpha().raw().toBuffer();
+for (const effect of ['pixelate', 'blur']) {
+  for (const intensity of [2, 12, 24]) {
+    const fullPixels = await rawRgba(await renderPrivacy(input, effect, intensity));
+    const stripPixels = await rawRgba(await renderPrivacy(input, effect, intensity, strips));
+    for (const [x, y] of [[0, 0], [width - 1, 0], [width - 2, 12], [0, 65], [15, height - 1], [20, 65]]) {
+      const offset = (y * width + x) * 4;
+      assert.deepEqual(stripPixels.subarray(offset, offset + 4), fullPixels.subarray(offset, offset + 4), `${effect} ${intensity}: 不同大小选区、贴边选区必须使用同一全图效果像素 (${x},${y})`);
+    }
+    const outsideOffset = (65 * width + 120) * 4;
+    assert.deepEqual(stripPixels.subarray(outsideOffset, outsideOffset + 4), (await rawRgba(input)).subarray(outsideOffset, outsideOffset + 4), '选区外必须完整保留原图');
+  }
+}
+
+// A transparent source makes accidental blur alpha loss observable instead
+// of concealing it by compositing a translucent patch over an opaque JPG.
+const transparentPixels = Buffer.alloc(width * height * 4);
+for (let index = 0; index < width * height; index += 1) {
+  transparentPixels[index * 4] = patternedPixels[index * 3];
+  transparentPixels[index * 4 + 1] = patternedPixels[index * 3 + 1];
+  transparentPixels[index * 4 + 2] = patternedPixels[index * 3 + 2];
+}
+const transparentInput = await sharp(transparentPixels, { raw: { width, height, channels: 4 } }).png().toBuffer();
+for (const intensity of [2, 12, 24]) {
+  const pixels = await rawRgba(await renderPrivacy(transparentInput, 'blur', intensity));
+  for (const [x, y] of [[0, 0], [width - 1, 0], [0, height - 1], [width - 1, height - 1], [1, 65], [90, 60]]) {
+    assert.equal(pixels[(y * width + x) * 4 + 3], 255, `强度${intensity}的模糊层在图片四边和内部必须不透明`);
+  }
+}
+
+const duplicateRegion = rectangle(.1, .1, .9, .9);
+for (const effect of ['pixelate', 'blur']) {
+  const single = await renderPrivacy(input, effect, 24, [duplicateRegion]);
+  const duplicate = await renderPrivacy(input, effect, 24, [duplicateRegion, duplicateRegion]);
+  assert.deepEqual(await rawRgba(duplicate), await rawRgba(single), '重复选区不能二次打码或改变边缘透明度');
+}
+
+function contrastEnergy(pixels, imageWidth, imageHeight) {
+  let energy = 0;
+  for (let y = 1; y < imageHeight; y += 1) {
+    for (let x = 1; x < imageWidth; x += 1) {
+      const offset = (y * imageWidth + x) * 4;
+      for (let channel = 0; channel < 3; channel += 1) {
+        energy += Math.abs(pixels[offset + channel] - pixels[offset - 4 + channel]);
+        energy += Math.abs(pixels[offset + channel] - pixels[offset - imageWidth * 4 + channel]);
+      }
+    }
+  }
+  return energy;
+}
+const contrastFixture = Buffer.alloc(320 * 240 * 3);
+for (let y = 0; y < 240; y += 1) {
+  for (let x = 0; x < 320; x += 1) {
+    const value = (Math.floor(x / 12) + Math.floor(y / 12)) % 2 ? 255 : 0;
+    contrastFixture.fill(value, (y * 320 + x) * 3, (y * 320 + x + 1) * 3);
+  }
+}
+const contrastInput = await sharp(contrastFixture, { raw: { width: 320, height: 240, channels: 3 } }).png().toBuffer();
+const energies = [];
+for (const intensity of [2, 12, 24]) energies.push(contrastEnergy(await rawRgba(await renderPrivacy(contrastInput, 'blur', intensity)), 320, 240));
+assert.ok(energies[1] < energies[0] && energies[2] <= energies[1], `模糊增强不得让原图细节重新透出: ${energies}`);
+
+const rotatedInput = await sharp(input).jpeg().withMetadata({ orientation: 6 }).toBuffer();
+const rotatedResult = await mediaAnnotationNode.renderMediaAnnotationBuffer(rotatedInput, privacyRecipe('blur', 12, [rectangle(0, 0, .3, 1)]));
+const rotatedMetadata = await sharp(rotatedResult.buffer).metadata();
+assert.equal(rotatedResult.width, height, 'EXIF旋转后导出宽度必须使用实际像素宽');
+assert.equal(rotatedResult.height, width, 'EXIF旋转后导出高度必须使用实际像素高');
+assert.equal(rotatedMetadata.width, height);
+assert.equal(rotatedMetadata.height, width);
 
 const textInput = await sharp({ create: { width: 480, height: 320, channels: 3, background: '#000000' } }).png().toBuffer();
 const textAnnotation = { id: 'mapping', text: 'WIDE\nI', x: 35, y: 30, fontSize: 22, fontFamily: 'Arial', color: '#ffffff', textAlign: 'right', lineSpacing: 1.28, letterSpacing: .08 };

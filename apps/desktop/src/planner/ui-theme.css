@@ -1,0 +1,200 @@
+/* Workspace chrome only. Phone, homepage, image and export surfaces retain their own themes. */
+:root[data-ui-theme="dark"] .editor-submit-post:not(.is-submitted):not(.is-submitting) {
+  color: var(--ui-accent-text);
+  background: var(--ui-accent);
+}
+
+:root[data-ui-theme="dark"] :is(.morrow-product-shell, .planner-workspace.sketch-layout, .planner-library-overlay) {
+  color: var(--ui-text);
+  background: var(--ui-bg);
+}
+
+:root[data-ui-theme="dark"] :is(.planner-manager, .planner-editor, .library-content-editor, .account-settings-page, .content-library-page) {
+  color: var(--ui-text);
+  border-color: var(--ui-border);
+  background: var(--ui-surface);
+}
+
+:root[data-ui-theme="dark"] :is(.planner-preview-column, .planner-native-stage) {
+  border-color: var(--ui-border);
+  background: var(--ui-bg);
+}
+
+:root[data-ui-theme="dark"] :is(.manager-heading, .planner-preview-column > header, .planner-editor-head, .account-settings-head, .library-editor-sync-panel) {
+  color: var(--ui-text);
+  border-color: var(--ui-border);
+  background: var(--ui-surface);
+}
+
+:root[data-ui-theme="dark"] :is(.manager-heading strong, .manager-heading b, .planner-preview-column > header strong, .planner-editor-head strong) {
+  color: var(--ui-text);
+}
+
+:root[data-ui-theme="dark"] :is(.year-progress-card, .planner-calendar, .manager-overview-panel, .account-settings-card, .account-settings-form, .content-library-panel, .library-sidebar, .library-detail-panel, .library-batch-scheduler, .library-batch-scheduler.is-open, .library-item, .library-detail-ad-scheme, .library-tag-manager-grid > section, .library-tag-manager-list > span, .library-batch-preview-list article, .editor-tags-panel, .editor-template-panel, .editor-ad-scheme-panel, .editor-fancy-text-panel) {
+  border-color: var(--ui-border);
+  background: var(--ui-raised);
+}
+
+:root[data-ui-theme="dark"] :is(.year-progress-card header span, .year-progress-card footer, .calendar-weekdays, .planner-calendar footer, .account-settings-card header span, .account-settings-card p, .content-library-panel > header span, .content-library-panel > p, .library-item small, .library-detail-panel > p, .library-detail-panel dt, .library-schedule-record-meta small, .library-detail-ad-scheme small, .library-type-group-heading span, .library-batch-scheduler > header small, .library-batch-conflict-note span, .library-batch-preview-copy small, .library-duplicate-dialog > p, .library-duplicate-dialog > header span, .library-batch-preview-dialog > header span, .library-batch-preview-dialog > header small, .library-asset-action-dialog > header span, .library-asset-action-dialog > p, .library-tag-manager-dialog > header span, .library-tag-manager-list small, .library-editor-type-context small, .manager-heading > div:last-child, .manager-month-divider, .manager-day-date > span, .manager-day-summary > span, .manager-post-meta, .manager-extend-panel > div:first-child span, .planner-editor-scroll > label, .planner-editor-grid label, .planner-image-field > span, .editor-tags-panel > header span, .editor-template-panel > header span, .editor-ad-scheme-panel > header span, .editor-ad-scheme-panel > p, .account-settings-form label, .library-batch-controls > label, .library-duplicate-fields label) {
+  color: var(--ui-muted);
+}
+
+:root[data-ui-theme="dark"] :is(.account-settings-card > small, .library-sidebar button b, .library-time-index > strong, .library-detail-empty, .library-tag-manager-list em, .library-empty-state, .library-batch-preview-index, .library-batch-preview-date > small, .planner-editor-scroll > label > span > small, .planner-image-field > span small, .editor-copy-tools small, .editor-tags-panel > header small, .editor-template-panel > header small, .editor-ad-scheme-panel > header small, .editor-auto-sync-note) {
+  color: var(--ui-subtle);
+}
+
+:root[data-ui-theme="dark"] :is(.planner-calendar footer, .library-sidebar .library-trash-nav, .library-time-index, .library-sidebar-tools, .library-detail-panel > header, .library-batch-controls, .editor-tag-search, .editor-tag-picker footer) {
+  border-color: var(--ui-border);
+}
+
+:root[data-ui-theme="dark"] :is(.manager-heading i, .manager-month-divider span, .year-progress-track, .planner-calendar footer i) {
+  background: var(--ui-border);
+}
+
+:root[data-ui-theme="dark"] .year-progress-fill { background: var(--ui-text); opacity: .25; }
+:root[data-ui-theme="dark"] .year-progress-marker { border-color: var(--ui-raised); background: var(--ui-text); }
+:root[data-ui-theme="dark"] .account-avatar { border-color: var(--ui-raised); background: var(--ui-hover); }
+
+/* Reusable controls are scoped to the management and editing UI, outside phone previews. */
+:root[data-ui-theme="dark"] :is(.module-switcher, .library-search-placeholder, .library-sidebar-search, .library-create-card, .library-load-more, .library-tag, .library-tag-overflow, .library-batch-selection-summary, .library-batch-conflict-note, .library-detail-tags span, .library-ad-copy-schedule-list > button > span, .library-tag-manager-grid h3 b, .manager-empty, .manager-extend-panel, .planner-image-add, .editor-tag-chip, .editor-content-lock-notice) {
+  color: var(--ui-muted);
+  border-color: var(--ui-border);
+  background: var(--ui-surface);
+}
+
+:root[data-ui-theme="dark"] :is(.library-sidebar-nav > button, .library-sidebar-nav > section > button, .library-time-index button, .library-sidebar .library-tag-nav) { color: var(--ui-muted); }
+
+:root[data-ui-theme="dark"] :is(.manager-overview-stat, .manager-calendar-toggle, .account-settings-card header button, .planner-calendar > header button, .library-filters button, .library-item footer button, .library-sidebar-tools button, .library-type-group-heading span button, .library-batch-scheduler > header > button.quiet, .library-batch-selection-actions button, .library-batch-success button, .library-detail-ad-scheme > header button, .library-publish-record-list button, .library-detail-edit, .library-detail-prepare, .library-duplicate-dialog > header button, .library-duplicate-dialog > footer button, .library-ad-copy-schedule-list > button, .library-batch-preview-dialog > header button, .library-batch-preview-dialog > footer button, .library-asset-action-dialog > header button, .library-asset-action-dialog > footer button, .library-tag-manager-dialog > header button, .library-tag-manager-list button, .account-settings-head button, .manager-heading-actions > button, .manager-day-summary button, .manager-extend-presets button, .manager-extend-custom button, .planner-preview-column > header button, .editor-head-actions button, .editor-copy-tools button, .moments-fancy-trigger, .editor-template-actions button, .editor-ad-copy-tabs > button, .editor-ad-scheme-panel > header > button) {
+  color: var(--ui-text);
+  border-color: var(--ui-border);
+  background: var(--ui-raised);
+}
+
+:root[data-ui-theme="dark"] :is(.planner-editor input, .planner-editor select, .planner-editor textarea, .account-settings-form input, .account-settings-form textarea, .library-batch-controls input, .library-batch-controls select, .library-duplicate-fields input, .library-duplicate-fields select, .library-tag-manager-list input, .library-tag-manager-grid label input, .manager-extend-custom input, .editor-template-actions input, .editor-template-actions select) {
+  color: var(--ui-text);
+  border-color: var(--ui-border);
+  background: var(--ui-surface);
+  color-scheme: dark;
+}
+
+:root[data-ui-theme="dark"] :is(.library-search-input, .editor-tag-search input) { color: var(--ui-text); }
+:root[data-ui-theme="dark"] :is(.library-search-input, .editor-tag-search input, .planner-editor input, .planner-editor textarea, .account-settings-form input, .account-settings-form textarea)::placeholder { color: var(--ui-subtle); }
+
+:root[data-ui-theme="dark"] :is(.module-switcher button.active, .manager-overview-stat.active, .year-progress-card header b, .calendar-days > button.today, .library-filters button.active, .library-sidebar button.active, .library-sidebar .library-unscheduled-nav.active, .library-sidebar-tools button.primary, .library-batch-scheduler > header > div > svg, .library-batch-scheduler > header > button:not(.quiet), .library-item.is-managed-selected .library-manage-select, .library-item footer.is-trash .restore, .library-empty-state > button, .library-detail-primary, .library-tag-manager-grid label button, .library-editor-sync-panel button, .editor-head-actions button.primary, .planner-preview-column > header .planner-preview-actions button.is-active, .editor-copy-tools button[aria-expanded="true"], .moments-fancy-panel > footer button, .editor-fancy-text-panel > footer button, .editor-ad-copy-tabs > button.active) {
+  color: var(--ui-accent-text);
+  border-color: var(--ui-accent);
+  background: var(--ui-accent);
+}
+
+:root[data-ui-theme="dark"] :is(.module-switcher button, .library-sidebar .library-unscheduled-nav, .library-manage-select, .editor-tag-add, .editor-tag-chip button) { color: var(--ui-muted); }
+:root[data-ui-theme="dark"] .library-sidebar .library-unscheduled-nav { border-color: var(--ui-border); background: var(--ui-surface); }
+:root[data-ui-theme="dark"] .library-sidebar button.active b { color: #5b4d35; }
+:root[data-ui-theme="dark"] .calendar-days > button { color: var(--ui-muted); background: var(--ui-surface); }
+:root[data-ui-theme="dark"] .calendar-days > button.selected { box-shadow: inset 0 0 0 1.5px var(--ui-accent); }
+:root[data-ui-theme="dark"] .calendar-days > button.today { color: var(--ui-accent-text); background: var(--ui-accent); }
+:root[data-ui-theme="dark"] .calendar-days > button.today.selected { box-shadow: inset 0 0 0 1.5px var(--ui-accent-text); }
+
+:root[data-ui-theme="dark"] :is(.library-sidebar button:hover, .library-sidebar .library-unscheduled-nav:hover, .library-create-card:hover, .library-load-more:hover, .library-tag-manager-list input:focus, .library-publish-record-list button:hover, .library-item footer button:hover, .manager-calendar-toggle:hover, .manager-heading-actions > button:hover, .manager-day-summary button:hover, .editor-copy-tools button:hover, .editor-template-actions button:hover, .editor-tag-add:hover, .editor-tag-add[aria-expanded="true"]) {
+  color: var(--ui-text);
+  border-color: var(--ui-muted);
+  background: var(--ui-hover);
+}
+
+/* Library hierarchy and selected states remain legible without flattening status. */
+:root[data-ui-theme="dark"] .library-type-group-heading { border-left-color: var(--ui-accent); background: var(--ui-raised); }
+:root[data-ui-theme="dark"] :is(.library-type-group-heading strong, .library-batch-scheduler > header strong, .library-batch-selection-summary b, .library-batch-conflict-note strong, .library-item p, .library-item .content-type-pill, .library-empty-state strong, .library-detail-panel dd, .library-detail-ad-scheme b, .library-detail-ad-scheme > header span, .library-schedule-record-meta strong, .library-batch-preview-copy strong, .library-batch-preview-date strong, .editor-content-lock-notice strong) { color: var(--ui-text); }
+:root[data-ui-theme="dark"] .content-library-page .library-item { background: var(--ui-raised); }
+:root[data-ui-theme="dark"] .content-library-page .library-item.is-scheduled { background: #292929; }
+:root[data-ui-theme="dark"] .content-library-page .library-item.is-published { background: #202020; }
+:root[data-ui-theme="dark"] :is(.content-library-page .library-item.selected, .content-library-page .library-item.is-managed-selected) { border-color: var(--ui-accent); box-shadow: 0 0 0 1px var(--ui-accent); }
+:root[data-ui-theme="dark"] .content-library-page .library-item.is-batch-selected { border-color: var(--ui-accent); box-shadow: 0 0 0 2px rgba(214,180,116,.25); }
+:root[data-ui-theme="dark"] .library-item.is-batch-selected .library-batch-select { color: var(--ui-accent-text); background: var(--ui-accent); }
+:root[data-ui-theme="dark"] .library-detail-panel dl { border-color: var(--ui-border); background: var(--ui-border); }
+:root[data-ui-theme="dark"] :is(.library-detail-panel dl div, .library-detail-ad-scheme > div > span, .library-batch-controls) { background: var(--ui-surface); }
+:root[data-ui-theme="dark"] :is(.library-item-thumb, .library-batch-preview-thumb, .manager-thumb) { color: var(--ui-subtle); border-color: var(--ui-border); background: var(--ui-hover); }
+:root[data-ui-theme="dark"] .library-manage-select { border-color: var(--ui-muted); background: var(--ui-surface); }
+
+/* Dialogs share the workspace palette. No backdrop rule touches image viewers. */
+:root[data-ui-theme="dark"] :is(.library-duplicate-dialog, .library-batch-preview-dialog, .library-asset-action-dialog, .library-tag-manager-dialog) {
+  color: var(--ui-text);
+  border-color: var(--ui-border);
+  background: var(--ui-surface);
+  box-shadow: 0 24px 60px rgba(0,0,0,.45);
+}
+
+:root[data-ui-theme="dark"] :is(.library-duplicate-backdrop, .library-content-editor-backdrop, .morrow-image-browser-backdrop) { background: rgba(0,0,0,.62); }
+:root[data-ui-theme="dark"] .library-tag-manager-list em { border-color: var(--ui-border); }
+
+/* Timeline cards preserve today, pending, published and draft distinctions. */
+:root[data-ui-theme="dark"] :is(.manager-day, .manager-day.is-future) { border-color: var(--ui-border); background: var(--ui-surface); }
+:root[data-ui-theme="dark"] :is(.manager-day > header, .manager-day.is-future > header) { color: var(--ui-text); border-color: var(--ui-border); background: var(--ui-raised); }
+:root[data-ui-theme="dark"] .manager-overview-date { background: linear-gradient(135deg, #303030, #1b1b1b); }
+:root[data-ui-theme="dark"] .manager-day.is-past { border-color: #363636; background: var(--ui-bg); }
+:root[data-ui-theme="dark"] .manager-day.is-past > header { border-color: #363636; background: #202020; }
+:root[data-ui-theme="dark"] .manager-day.is-past .manager-day-body { background: var(--ui-bg); }
+:root[data-ui-theme="dark"] .manager-day.is-today { border-color: var(--ui-accent); background: var(--ui-raised); }
+:root[data-ui-theme="dark"] .manager-day.is-today::before { background: var(--ui-accent); }
+:root[data-ui-theme="dark"] .manager-day.is-today > header { border-color: var(--ui-accent); color: #e6cd9d; background: #303030; }
+:root[data-ui-theme="dark"] .manager-day.is-today .manager-day-body { background: var(--ui-surface); }
+:root[data-ui-theme="dark"] :is(.manager-day.is-today .manager-empty, .manager-day.is-past .manager-empty) { color: var(--ui-subtle); border-color: var(--ui-border); background: transparent; }
+:root[data-ui-theme="dark"] :is(.manager-post.published, .manager-day.is-past .manager-post) { background: #2c2c2c; }
+:root[data-ui-theme="dark"] .manager-post.pending { background: #292929; }
+:root[data-ui-theme="dark"] .manager-post.pending .manager-status span { color: #f0ada4; }
+:root[data-ui-theme="dark"] .manager-post.pending .manager-status i { border-color: #f0ada4; }
+:root[data-ui-theme="dark"] .manager-post.draft { border-color: var(--ui-subtle); background: var(--ui-raised); }
+:root[data-ui-theme="dark"] .manager-post.selected { border-color: var(--ui-accent); box-shadow: 0 0 0 2px var(--ui-accent), 0 0 0 5px rgba(214,180,116,.18); background-image: linear-gradient(90deg, rgba(214,180,116,.12), transparent 28%); }
+:root[data-ui-theme="dark"] .manager-post.selected::before { background: var(--ui-accent); }
+:root[data-ui-theme="dark"] :is(.manager-slot, .manager-post.published .manager-slot, .manager-day.is-past .manager-slot, .manager-status, .manager-post.published .manager-status, .manager-day.is-past .manager-status, .manager-day.is-past .manager-post.published .manager-status, .manager-draft-status, .manager-unschedule) { color: var(--ui-muted); border-color: var(--ui-border); background: rgba(255,255,255,.045); }
+:root[data-ui-theme="dark"] :is(.manager-status:hover, .manager-post.published .manager-status:hover, .manager-unschedule:hover, .manager-day.is-today .manager-empty:hover) { color: var(--ui-text); background: rgba(255,255,255,.1); }
+:root[data-ui-theme="dark"] .manager-status i { border-color: var(--ui-subtle); }
+
+/* Editor locking, utility panels and emoji popovers remain usable in both themes. */
+:root[data-ui-theme="dark"] :is(.editor-content-lock-notice span, .planner-input-icon svg) { color: var(--ui-muted); }
+:root[data-ui-theme="dark"] .planner-editor-scroll.is-content-locked :is(input, select, textarea) { color: var(--ui-muted); background: var(--ui-raised); }
+:root[data-ui-theme="dark"] .planner-editor-scroll.is-content-locked.is-published-date-editable .editor-published-date-field input,
+:root[data-ui-theme="dark"] .planner-editor-scroll.is-content-locked.is-meta-editable .editor-content-type-field select { color: var(--ui-text); background: var(--ui-surface); }
+:root[data-ui-theme="dark"] .planner-delete { color: var(--ui-text); border: 1px solid var(--ui-border); background: var(--ui-raised); }
+:root[data-ui-theme="dark"] .planner-delete:disabled { color: var(--ui-subtle); background: var(--ui-surface); }
+:root[data-ui-theme="dark"] .editor-prepare-panel { background: var(--ui-bg); }
+:root[data-ui-theme="dark"] :is(.moments-emoji-panel, .moments-fancy-panel, .editor-tag-picker) { color: var(--ui-text); border-color: var(--ui-border); background: var(--ui-raised); box-shadow: 0 12px 35px rgba(0,0,0,.45); }
+:root[data-ui-theme="dark"] :is(.moments-emoji-panel > header span, .moments-fancy-panel > header span, .editor-fancy-text-panel > header span) { color: var(--ui-text); }
+:root[data-ui-theme="dark"] :is(.moments-emoji-panel > header button, .moments-fancy-panel > header button, .editor-fancy-text-panel > header button, .editor-tag-search > button) { color: var(--ui-muted); background: var(--ui-surface); }
+:root[data-ui-theme="dark"] .moments-emoji-panel > nav { border-color: var(--ui-border); }
+:root[data-ui-theme="dark"] :is(.moments-emoji-panel > nav button.active, .moments-emoji-grid button:hover) { background: var(--ui-hover); box-shadow: inset 0 0 0 1px var(--ui-muted); }
+:root[data-ui-theme="dark"] :is(.moments-emoji-grid small, .moments-fancy-panel > footer small, .editor-fancy-text-panel > footer small, .editor-tag-picker-list > strong, .editor-tag-picker-list > em, .editor-tag-picker-list > button small, .editor-tag-picker footer) { color: var(--ui-subtle); }
+:root[data-ui-theme="dark"] :is(.moments-fancy-styles button, .editor-fancy-text-styles button, .moments-fancy-panel > p, .editor-fancy-text-panel > p, .editor-tag-search, .editor-tag-picker footer) { color: var(--ui-text); border-color: var(--ui-border); background: var(--ui-surface); }
+:root[data-ui-theme="dark"] :is(.moments-fancy-styles button.active, .editor-fancy-text-styles button.active) { color: var(--ui-text); border-color: var(--ui-accent); background: var(--ui-hover); box-shadow: inset 0 0 0 1px var(--ui-accent); }
+:root[data-ui-theme="dark"] .editor-tag-picker-list > button { color: var(--ui-text); }
+:root[data-ui-theme="dark"] .editor-tag-picker-list > button:hover { background: var(--ui-hover); }
+:root[data-ui-theme="dark"] .editor-tag-picker-list > button.selected { color: #e6cd9d; background: #3b3222; }
+:root[data-ui-theme="dark"] .editor-tag-picker-list > button.keyboard-active { box-shadow: inset 0 0 0 1px var(--ui-muted); }
+:root[data-ui-theme="dark"] .editor-tag-picker-list > button.editor-tag-create-option { color: var(--ui-text); border-color: var(--ui-border); background: var(--ui-surface); }
+
+/* The local image browser adapts only its controls and surrounding panels. */
+:root[data-ui-theme="dark"] :is(.morrow-image-browser, .morrow-image-browser-content) { color: var(--ui-text); border-color: var(--ui-border); background: var(--ui-surface); }
+:root[data-ui-theme="dark"] :is(.morrow-image-browser-head, .morrow-image-browser-footer, .morrow-image-browser-sidebar) { border-color: var(--ui-border); background: var(--ui-raised); }
+:root[data-ui-theme="dark"] :is(.morrow-image-browser-head span, .morrow-image-browser-footer > span, .morrow-image-browser-status, .morrow-image-browser-empty) { color: var(--ui-muted); }
+:root[data-ui-theme="dark"] :is(.morrow-image-browser-head > button, .morrow-image-browser-footer button) { color: var(--ui-text); border-color: var(--ui-border); background: var(--ui-surface); }
+:root[data-ui-theme="dark"] :is(.morrow-image-browser-sidebar button, .morrow-image-browser-folder, .morrow-image-browser-image) { color: var(--ui-muted); }
+:root[data-ui-theme="dark"] :is(.morrow-image-browser-sidebar button:hover, .morrow-image-browser-sidebar button.active, .morrow-image-browser-folder:hover, .morrow-image-browser-image:hover, .morrow-image-browser-head > button:hover) { color: var(--ui-text); border-color: var(--ui-border); background: var(--ui-hover); }
+:root[data-ui-theme="dark"] .morrow-image-browser-image.selected { border-color: var(--ui-accent); background: var(--ui-hover); box-shadow: inset 0 0 0 1px var(--ui-accent); }
+:root[data-ui-theme="dark"] :is(.morrow-image-browser-image b, .morrow-image-browser-footer button.primary) { color: var(--ui-accent-text); border-color: var(--ui-accent); background: var(--ui-accent); }
+:root[data-ui-theme="dark"] .morrow-image-browser-footer button.system-fallback { color: var(--ui-muted); background: transparent; }
+
+/* Semantic status colours retain their meaning on dark surfaces. */
+:root[data-ui-theme="dark"] :is(.library-status.unscheduled, .calendar-days > button.pending, .library-batch-skip-note, .editor-validation-message) { color: #e7c48a; border-color: #715c37; background: #423822; }
+:root[data-ui-theme="dark"] .tone-amber { color: #e6cd9d; background: #333333; }
+:root[data-ui-theme="dark"] .tone-blue { color: #d6b474; background: #303030; }
+:root[data-ui-theme="dark"] .tone-green { color: #e6cd9d; background: #292929; }
+:root[data-ui-theme="dark"] .tone-purple { color: #c4b18f; background: #353535; }
+:root[data-ui-theme="dark"] .library-type-group-heading:is(.tone-amber, .tone-blue, .tone-green, .tone-purple) strong,
+:root[data-ui-theme="dark"] .content-library-page .library-item .content-type-pill { color: var(--ui-accent); }
+:root[data-ui-theme="dark"] :is(.calendar-days > button.published, .library-status.published, .library-status.ad-active, .library-batch-success, .planner-submit-feedback) { color: #a8dfbf; border-color: #3f7757; background: #243e31; }
+:root[data-ui-theme="dark"] .library-ad-copy-schedule-list > button.selected { color: #e6cd9d; border-color: var(--ui-accent); background: #3b3222; box-shadow: inset 0 0 0 1px rgba(214,180,116,.16); }
+:root[data-ui-theme="dark"] :is(.library-status:not(.published):not(.unscheduled):not(.ad-active):not(.ad-paused), .library-sidebar-tools button.danger, .library-detail-delete, .library-detail-danger, .library-item footer.is-trash .delete-forever, .library-tag-manager-list button:last-child, .library-duplicate-error, .planner-submit-feedback[role="alert"]) { color: #f0ada4; border-color: #7e4b46; background: #472c2d; }
+:root[data-ui-theme="dark"] .library-status.ad-paused { color: var(--ui-muted); background: var(--ui-hover); }
+:root[data-ui-theme="dark"] :is(.library-batch-success strong, .library-batch-success small) { color: #a8dfbf; }
+:root[data-ui-theme="dark"] :is(.library-editor-validation, .library-editor-sync-state.is-error, .library-editor-sync-state.is-conflict) { color: #f0ada4; }
+:root[data-ui-theme="dark"] .library-editor-sync-state { color: #a8dfbf; }
+:root[data-ui-theme="dark"] :is(.library-editor-sync-state.is-saving, .library-editor-sync-state.is-loading) { color: #e7c48a; }
+:root[data-ui-theme="dark"] .library-item em { color: #d9b97c; }

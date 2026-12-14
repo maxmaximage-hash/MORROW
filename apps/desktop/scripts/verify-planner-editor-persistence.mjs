@@ -205,9 +205,35 @@ try {
 
   const firstSave = await request(firstHost, "library-save", {
     method: "POST",
-    body: { sessionId: created.sessionId, expectedRevision: created.revision, state },
+    body: { sessionId: created.sessionId, expectedRevision: created.revision, baseState: created.state, state },
   });
   assert.equal(firstSave.revision, 1, "explicit editor save must return a committed revision");
+
+  // Legacy Libraries may still carry inline images inside publication
+  // snapshots even when posts/assets were already normalized. A normal save
+  // omits the baseline payload and must migrate those snapshots to stable
+  // Library media references in the same transaction.
+  const legacySnapshotState = structuredClone(firstSave.state);
+  legacySnapshotState.planner.publishEvents = [{
+    id: "legacy-publish-event",
+    type: "published",
+    postId: "published-record",
+    assetId: "published-metadata-asset",
+    at: "2026-08-27T15:00:00.000+08:00",
+    snapshot: {
+      contentType: "share",
+      text: "legacy inline snapshot",
+      images: [await imageFixture(11)],
+      status: "published",
+      publishedAt: "2026-08-27T15:00:00.000+08:00",
+    },
+  }];
+  const migratedSave = await request(firstHost, "library-save", {
+    method: "POST",
+    body: { sessionId: created.sessionId, expectedRevision: firstSave.revision, state: legacySnapshotState },
+  });
+  const migratedSnapshotImage = migratedSave.state.planner.publishEvents[0]?.snapshot?.images?.[0];
+  assert.match(String(migratedSnapshotImage || ""), /^\/api\/morrow\/media\//, "legacy publish snapshot data URL must migrate to a Library media reference");
   await firstHost.close();
   firstHost = null;
 
@@ -247,9 +273,9 @@ try {
   secondState.planner.posts.find((post) => post.id === "published-record").scheduleSnapshot.mediaAnnotations = structuredClone(changedAnnotations);
   const secondSave = await request(restartedHost, "library-save", {
     method: "POST",
-    body: { sessionId: reopened.sessionId, expectedRevision: reopened.revision, state: secondState },
+    body: { sessionId: reopened.sessionId, expectedRevision: reopened.revision, baseState: reopened.state, state: secondState },
   });
-  assert.equal(secondSave.revision, 2, "a second explicit editor save must advance revision again");
+  assert.equal(secondSave.revision, 3, "a second explicit editor save must advance revision again");
   const afterSecondSave = await request(restartedHost, "library");
   const persistedAgain = afterSecondSave.state.planner.assets.find((asset) => asset.id === "new-nine-image-asset");
   assert.deepEqual(persistedAgain.images, secondAsset.images, "a second save must persist the changed nine-image order");
@@ -257,10 +283,30 @@ try {
   assert.deepEqual(afterSecondSave.state.planner.assets.find((asset) => asset.id === "published-metadata-asset").mediaAnnotations, changedAnnotations, "annotation-only edits on a published asset must persist the updated recipe");
   assert.deepEqual(afterSecondSave.state.planner.posts.find((post) => post.id === "published-record").scheduleSnapshot.mediaAnnotations, changedAnnotations, "published snapshot must retain the updated recipe with its canonical asset");
 
+  const concurrentBase = structuredClone(afterSecondSave.state);
+  const writerA = structuredClone(concurrentBase);
+  writerA.planner.assets.find((asset) => asset.id === "new-nine-image-asset").tags.push("电脑 A");
+  const writerASave = await request(restartedHost, "library-save", {
+    method: "POST",
+    body: { sessionId: reopened.sessionId, expectedRevision: afterSecondSave.revision, baseState: concurrentBase, state: writerA },
+  });
+  assert.equal(writerASave.revision, 4, "the first concurrent writer must commit");
+  const writerB = structuredClone(concurrentBase);
+  writerB.planner.assets.find((asset) => asset.id === "new-nine-image-asset").text = "电脑 B 文案";
+  const writerBSave = await request(restartedHost, "library-save", {
+    method: "POST",
+    body: { sessionId: reopened.sessionId, expectedRevision: afterSecondSave.revision, baseState: concurrentBase, state: writerB },
+  });
+  assert.equal(writerBSave.revision, 5, "a stale second writer must be merged instead of rejected");
+  const afterConcurrentMerge = await request(restartedHost, "library");
+  const mergedAsset = afterConcurrentMerge.state.planner.assets.find((asset) => asset.id === "new-nine-image-asset");
+  assert(mergedAsset.tags.includes("电脑 A"), "concurrent edits to another field must survive the merge");
+  assert.equal(mergedAsset.text, "电脑 B 文案", "the latest writer wins only for the same field");
+
   const stale = await request(restartedHost, "library-save", {
     method: "POST",
     body: { sessionId: reopened.sessionId, expectedRevision: reopened.revision, state: reopened.state },
-    expectedStatus: 500,
+    expectedStatus: 409,
   });
   assert.match(stale.error || "", /另一台电脑更新/, "a rejected revision conflict must return a visible save error");
   await restartedHost.close();

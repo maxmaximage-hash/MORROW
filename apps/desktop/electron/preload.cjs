@@ -1,8 +1,8 @@
-const { contextBridge, ipcRenderer } = require("electron");
+const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
-const invokeCreation = async (operation, payload) => {
+const invokeDesktop = async (channel, ...args) => {
   const requestStartedAt = performance.timeOrigin + performance.now();
-  const result = await ipcRenderer.invoke("creation:desktop-invoke", operation, payload);
+  const result = await ipcRenderer.invoke(channel, ...args);
   if (result?.__morrowLicenseError === true) {
     const license = result.license || { valid: false, reason: "service", message: result.error || "MORROW 授权已失效" };
     window.dispatchEvent(new CustomEvent("morrow:license-invalid", { detail: { license, requestStartedAt } }));
@@ -14,10 +14,12 @@ const invokeCreation = async (operation, payload) => {
   }
   return result;
 };
+const invokeCreation = (operation, payload) => invokeDesktop("creation:desktop-invoke", operation, payload);
 
 contextBridge.exposeInMainWorld("morrowDesktop", {
   platform: process.platform,
   isDesktop: true,
+  showMediaContextMenu: (source) => invokeDesktop("morrow:show-media-context-menu", source),
   onBeforeClose: (callback) => {
     const listener = () => void callback();
     ipcRenderer.on("morrow:before-close", listener);
@@ -29,7 +31,7 @@ contextBridge.exposeInMainWorld("morrowDesktop", {
 contextBridge.exposeInMainWorld("desktop", {
   saveProject: (project, name) => invokeCreation("saveProject", { project, name }),
   openProject: () => invokeCreation("openProject"),
-  saveManagedProject: (project, filePath) => invokeCreation("saveManagedProject", { project, filePath }),
+  saveManagedProject: (project, filePath, baseProject = null) => invokeCreation("saveManagedProject", { project, filePath, baseProject }),
   listManagedProjects: () => invokeCreation("listManagedProjects"),
   listProjectCategories: () => invokeCreation("listProjectCategories"),
   createProjectCategory: (name) => invokeCreation("createProjectCategory", { name }),
@@ -37,6 +39,7 @@ contextBridge.exposeInMainWorld("desktop", {
   deleteProjectCategory: (categoryId) => invokeCreation("deleteProjectCategory", { categoryId }),
   assignProjectCategory: (projectId, categoryId) => invokeCreation("assignProjectCategory", { projectId, categoryId }),
   reorderManagedProjects: (projectId, beforeProjectId, categoryId) => invokeCreation("reorderManagedProjects", { projectId, beforeProjectId, categoryId }),
+  pinManagedProject: (projectId, pinned = true) => invokeCreation("pinManagedProject", { projectId, pinned }),
   openManagedProject: (projectId, filePath) => invokeCreation("openManagedProject", { projectId, filePath }),
   duplicateManagedProject: (projectId, filePath, projectName) => invokeCreation("duplicateManagedProject", { projectId, filePath, projectName }),
   copyPostToManagedProject: (sourceProjectId, sourceFilePath, postId, targetProjectId, targetFilePath) => invokeCreation("copyPostToManagedProject", { sourceProjectId, sourceFilePath, postId, targetProjectId, targetFilePath }),
@@ -56,6 +59,14 @@ contextBridge.exposeInMainWorld("desktop", {
   pickPostImages: (options) => invokeCreation("pickPostImages", { options }),
   revealExportedFile: (filePath) => invokeCreation("revealExportedFile", { filePath }),
   saveSimulatorExport: (dataUrl, name) => invokeCreation("saveSimulatorExport", { dataUrl, name }),
+  getFilePath: (file) => { try { return webUtils.getPathForFile(file); } catch { return ""; } },
+  inspectOriginals: (payload) => invokeCreation("inspectOriginals", payload),
+  deliveryBegin: (payload) => invokeCreation("deliveryBegin", payload),
+  deliveryCancelBegin: (payload) => invokeCreation("deliveryCancelBegin", payload),
+  deliveryAppend: (payload) => invokeCreation("deliveryAppend", payload),
+  deliveryFinish: (payload) => invokeCreation("deliveryFinish", payload),
+  deliveryAbort: (payload) => invokeCreation("deliveryAbort", payload),
+  deliveryReveal: (payload) => invokeCreation("deliveryReveal", payload),
   capturePreviewPixels: (options) => invokeCreation("capturePreviewPixels", options),
   listChatArchives: () => invokeCreation("listChatArchives"),
   getChatArchiveSettings: () => invokeCreation("getChatArchiveSettings"),

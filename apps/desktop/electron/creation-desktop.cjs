@@ -6,7 +6,7 @@ const path = require("node:path");
 const { promisify } = require("node:util");
 
 const execFileAsync = promisify(execFile);
-const IMAGE_EXTENSIONS = new Set([".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif", ".heic", ".heif"]);
+const IMAGE_EXTENSIONS = new Set([".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif", ".heic", ".heif", ".livp", ".libp"]);
 const POST_IMAGE_THUMBNAIL_VERSION = 2;
 let lastPostImageDirectory = "";
 
@@ -168,7 +168,7 @@ async function choosePostImages(options = {}, parentWindow, baseUrl) {
   const dialogOptions = {
     defaultPath: lastPostImageDirectory || app.getPath("pictures"),
     properties: ["openFile", ...(multiple ? ["multiSelections"] : [])],
-    filters: [{ name: "朋友圈图片", extensions: ["jpg", "jpeg", "png", "webp", "gif", "avif", "heic", "heif"] }],
+    filters: [{ name: "朋友圈图片", extensions: ["jpg", "jpeg", "png", "webp", "gif", "avif", "heic", "heif", "livp", "libp"] }],
     message: multiple ? "选择朋友圈图片，最多 9 张" : "选择朋友圈图片",
   };
   const result = parentWindow && !parentWindow.isDestroyed()
@@ -390,6 +390,9 @@ async function capturePreviewPixels(parentWindow, payload = {}) {
 }
 
 function registerCreationDesktopBridge({ baseUrl, getMainWindow, creationHost, requireValidLicense }) {
+  const deliveryDirectories = new Set();
+  const mainWindow = getMainWindow?.();
+  mainWindow?.once?.("closed", () => { void creationHost.abortAllCreationDeliveries?.().catch(() => {}); });
   ipcMain.removeHandler("creation:desktop-invoke");
   ipcMain.handle("creation:desktop-invoke", async (event, operation, payload = {}) => {
     const parentWindow = getMainWindow?.();
@@ -441,7 +444,7 @@ function registerCreationDesktopBridge({ baseUrl, getMainWindow, creationHost, r
         return { path: filePath, project: await creationHost.openCreationProjectFile(filePath) };
       }
       case "saveManagedProject":
-        return apiRequest(baseUrl, "save-project", { method: "POST", body: { project: payload.project, filePath: payload.filePath, expectedHash: payload.project?.expectedHash || "" } });
+        return apiRequest(baseUrl, "save-project", { method: "POST", body: { project: payload.project, baseProject: payload.baseProject || null, filePath: payload.filePath, expectedHash: payload.project?.expectedHash || "" } });
       case "listManagedProjects":
         return apiRequest(baseUrl, "projects");
       case "listProjectCategories":
@@ -456,6 +459,8 @@ function registerCreationDesktopBridge({ baseUrl, getMainWindow, creationHost, r
         return apiRequest(baseUrl, "project-category-assign", { method: "POST", body: { projectId: payload.projectId, categoryId: payload.categoryId || "" } });
       case "reorderManagedProjects":
         return apiRequest(baseUrl, "project-reorder", { method: "POST", body: { projectId: payload.projectId, beforeProjectId: payload.beforeProjectId || "", categoryId: payload.categoryId || "" } });
+      case "pinManagedProject":
+        return apiRequest(baseUrl, "project-pin", { method: "POST", body: { projectId: payload.projectId, pinned: payload.pinned !== false } });
       case "openManagedProject":
         return apiRequest(baseUrl, "open-project", { method: "POST", body: { projectId: payload.projectId, filePath: payload.filePath } });
       case "duplicateManagedProject":
@@ -493,7 +498,7 @@ function registerCreationDesktopBridge({ baseUrl, getMainWindow, creationHost, r
         const result = await showOpenDialog(parentWindow, {
           defaultPath: paths.projectLibraryDirectory,
           properties: ["openFile", "multiSelections"],
-          filters: [{ name: "头像图片", extensions: ["jpg", "jpeg", "png", "webp", "gif", "heic", "heif"] }],
+          filters: [{ name: "头像图片", extensions: ["jpg", "jpeg", "png", "webp", "gif", "heic", "heif", "livp", "libp"] }],
           message: "选择要导入人物库的头像图片",
         });
         if (result.canceled || !result.filePaths.length) return null;
@@ -524,6 +529,37 @@ function registerCreationDesktopBridge({ baseUrl, getMainWindow, creationHost, r
         return revealExistingFile(payload.filePath);
       case "saveSimulatorExport":
         return saveSimulatorExport(payload.dataUrl, payload.name, assertLicense);
+      case "inspectOriginals":
+        return creationHost.inspectCreationOriginals(payload);
+      case "deliveryBegin": {
+        const chosen = await showOpenDialog(parentWindow, {
+          title: "选择交付输出位置",
+          message: "将在所选位置新建客户交付文件夹，保留原图并按排版顺序重命名",
+          defaultPath: app.getPath("downloads"),
+          properties: ["openDirectory", "createDirectory"],
+        });
+        if (chosen.canceled || !chosen.filePaths[0]) return { canceled: true };
+        await assertLicense();
+        return creationHost.beginCreationDelivery({ project: payload.project, destination: chosen.filePaths[0], requestId: payload.requestId, selectedFolders: payload.selectedFolders });
+      }
+      case "deliveryCancelBegin":
+        return creationHost.cancelCreationDeliveryBegin(payload.requestId);
+      case "deliveryAppend":
+        return creationHost.appendCreationDelivery(payload);
+      case "deliveryFinish": {
+        const result = await creationHost.finishCreationDelivery(payload.sessionId);
+        if (result.directory) deliveryDirectories.add(result.directory);
+        return result;
+      }
+      case "deliveryAbort":
+        return creationHost.abortCreationDelivery(payload.sessionId);
+      case "deliveryReveal": {
+        const directory = path.resolve(String(payload.directory || ""));
+        if (!deliveryDirectories.has(directory)) throw new Error("只能打开本次已完成的交付目录");
+        const error = await shell.openPath(directory);
+        if (error) throw new Error(error);
+        return { directory };
+      }
       case "capturePreviewPixels": {
         const result = await capturePreviewPixels(parentWindow, payload);
         await assertLicense();
@@ -568,7 +604,7 @@ function registerCreationDesktopBridge({ baseUrl, getMainWindow, creationHost, r
     }
     };
     try {
-      await assertLicense();
+      if (operation !== "deliveryAbort") await assertLicense();
       return await runOperation();
     } catch (error) {
       if (error.code === "MORROW_LICENSE_INVALID" || error.status === 423) {

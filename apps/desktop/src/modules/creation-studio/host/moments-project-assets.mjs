@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import {
+  detectEagleFileProvenance,
   isCanonicalLibraryAsset,
   libraryAssetId,
   storeLibraryImageBuffer,
@@ -10,6 +11,7 @@ import {
 
 export const MOMENTS_ASSET_SCHEMA_VERSION = 1;
 const profileImageFields = ["avatar", "avatarOriginal", "cover", "coverOriginal"];
+const profileSourceFields = profileImageFields.map((field) => `${field}Source`);
 const runtimeImageFields = new Set(["src", "thumbSrc", "thumbVersion", "masterRef", "thumbnail", "mimeType", "width", "height", "bytes"]);
 
 function digest(buffer) {
@@ -23,12 +25,25 @@ function clone(value) {
 function canonicalRef(value) {
   const hash = String(value?.hash || "");
   const assetId = String(value?.assetId || "");
-  return /^[a-f0-9]{64}$/.test(hash) && assetId === libraryAssetId(hash) ? { assetId, hash } : null;
+  return /^[a-f0-9]{64}$/.test(hash) && assetId === libraryAssetId(hash)
+    ? { assetId, hash, ...(value.original ? { original: value.original } : {}), ...(value.livePhoto ? { mediaType: "live-photo", livePhoto: persistedLivePhoto(value.livePhoto) } : {}) }
+    : null;
+}
+
+function persistedLivePhoto(livePhoto) {
+  const value = clone(livePhoto);
+  if (value?.video) delete value.video.src;
+  return value;
+}
+
+function hydratedLivePhoto(livePhoto, assetUrl) {
+  if (!/^[a-f0-9]{64}$/.test(String(livePhoto?.video?.hash || ""))) return undefined;
+  return { ...livePhoto, video: { ...livePhoto.video, src: assetUrl(livePhoto.video.hash, "live") } };
 }
 
 function provenanceFrom(value = {}) {
   const result = {};
-  for (const key of ["sourceId", "libraryIdentity", "eagleItemId", "fingerprint", "sourceUrl"]) {
+  for (const key of ["sourceId", "libraryIdentity", "eagleItemId", "fingerprint", "sourceUrl", "sourcePath", "sourceName"]) {
     if (String(value?.[key] || "").trim()) result[key] = String(value[key]).trim();
   }
   return result;
@@ -54,6 +69,7 @@ function persistedImageShape(image, reference) {
     if (runtimeImageFields.has(key) || key === "assetId" || key === "hash") continue;
     result[key] = value;
   }
+  if (result.livePhoto) result.livePhoto = persistedLivePhoto(result.livePhoto);
   return { ...result, ...reference };
 }
 
@@ -67,10 +83,12 @@ function semanticProject(project) {
       delete value.profile[field];
       delete value.profile[`${field}Asset`];
     }
+    for (const field of profileSourceFields) delete value.profile[field];
   }
   for (const post of value.posts || []) {
     for (const image of post?.images || []) {
       for (const field of [...runtimeImageFields, "assetId", "hash"]) delete image[field];
+      if (image.livePhoto) image.livePhoto = persistedLivePhoto(image.livePhoto);
     }
   }
   return value;
@@ -96,13 +114,20 @@ export async function persistMomentsProjectAssets(project, {
     return buffer;
   });
   const storedAssets = [];
-  const storeSource = async (source, kind, provenance, existing) => {
+  const storeSource = async (source, kind, provenance, existing, options = {}) => {
     if (existing && sourceUsesHash(source, existing.hash)) return existing;
     const buffer = await resolve(source);
-    const asset = await storeLibraryImageBuffer({ libraryDirectory, buffer, kind, provenance });
+    const asset = await storeLibraryImageBuffer({
+      libraryDirectory,
+      buffer,
+      kind,
+      provenance,
+      preserveOriginal: Boolean(options.preserveOriginal),
+      originalDescriptor: options.originalDescriptor || null,
+    });
     storedAssets.push(asset);
     await onAssetStored?.(asset, storedAssets.length);
-    return { assetId: asset.assetId, hash: asset.hash };
+    return canonicalRef(asset);
   };
   stored.assetSchemaVersion = MOMENTS_ASSET_SCHEMA_VERSION;
   delete stored.__morrowLegacyUpgrade;
@@ -111,10 +136,29 @@ export async function persistMomentsProjectAssets(project, {
     for (const field of profileImageFields) {
       const source = stored.profile[field];
       const assetField = `${field}Asset`;
-      const existing = canonicalRef(stored.profile[assetField]) || canonicalRefFromLibraryAssetSource(source);
-      if (source) stored.profile[assetField] = await storeSource(source, field.startsWith("avatar") ? "avatar" : "cover", provenanceFrom(stored.profile), existing);
+      const sourceMeta = stored.profile[`${field}Source`] && typeof stored.profile[`${field}Source`] === "object"
+        ? stored.profile[`${field}Source`]
+        : {};
+      const candidates = [canonicalRef(sourceMeta), canonicalRef(stored.profile[assetField]), canonicalRefFromLibraryAssetSource(source)].filter(Boolean);
+      const existing = candidates.find((reference) => !source || sourceUsesHash(source, reference.hash)) || null;
+      const detected = detectEagleFileProvenance(sourceMeta.sourcePath);
+      const sourceProvenance = { ...sourceMeta, ...detected };
+      const externalOriginal = field.endsWith("Original") && detected
+        ? { storage: "external", ...detected, profileKey: field.replace(/Original$/, "") }
+        : null;
+      const preserveOriginal = field.endsWith("Original") && !externalOriginal;
+      if (source) {
+        stored.profile[assetField] = await storeSource(
+          source,
+          field.startsWith("avatar") ? "avatar" : "cover",
+          provenanceFrom(sourceProvenance),
+          existing,
+          { preserveOriginal, originalDescriptor: externalOriginal },
+        );
+      }
       else if (!existing) delete stored.profile[assetField];
       delete stored.profile[field];
+      delete stored.profile[`${field}Source`];
     }
   }
   for (const post of stored.posts || []) {
@@ -143,6 +187,7 @@ export function hydrateMomentsProjectAssets(project, assetUrl) {
     for (const field of profileImageFields) {
       const reference = canonicalRef(hydrated.profile[`${field}Asset`]);
       hydrated.profile[field] = reference ? assetUrl(reference.hash, field.endsWith("Original") ? "master" : field.startsWith("avatar") ? "thumbnail" : "master") : "";
+      if (reference) hydrated.profile[`${field}Source`] = { ...reference, ...(reference.livePhoto ? { livePhoto: hydratedLivePhoto(reference.livePhoto, assetUrl) } : {}) };
     }
   }
   for (const post of hydrated.posts || []) {
@@ -152,6 +197,7 @@ export function hydrateMomentsProjectAssets(project, assetUrl) {
       image.src = assetUrl(reference.hash, "master");
       image.thumbSrc = assetUrl(reference.hash, "thumbnail");
       image.thumbVersion = 3;
+      if (image.livePhoto) image.livePhoto = hydratedLivePhoto(image.livePhoto, assetUrl);
     }
   }
   return hydrated;

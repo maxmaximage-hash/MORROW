@@ -7,6 +7,8 @@ import { Plus, Smiley, TextAa, X } from "@phosphor-icons/react";
 import emojiData from "emoji.json";
 import { createModuleVariant, defineModule } from "../../../platform/modules";
 import { momentsDragItemIds } from "./drag-identity.mjs";
+import { OriginalImageMarker } from "../moments-workspace/original-status.jsx";
+import { isLivePhotoFile, isLivePhotoMedia, importLivePhotoFile } from "../media/live-photo-client.mjs";
 
 export const momentsEditorModule = defineModule({
   id: "shared.moments-editor",
@@ -244,7 +246,7 @@ export function MomentsEmojiPicker({ value = "", onChange, className = "" }) {
 }
 
 export function isMomentsImageFile(file) {
-  return String(file?.type || "").startsWith("image/")
+  return isLivePhotoFile(file) || String(file?.type || "").startsWith("image/")
     || /\.(?:avif|gif|heic|heif|jpe?g|png|webp)$/i.test(String(file?.name || ""));
 }
 
@@ -269,13 +271,15 @@ export function isMomentsVideoMedia(value) {
 
 export function normalizeMomentsMedia(value) {
   const src = momentsMediaSource(value);
-  return isMomentsVideoMedia(value) ? { src, mediaType: "video", mimeType: String(value?.mimeType || "video/mp4") } : src;
+  const video = isMomentsVideoMedia(value);
+  if (value && typeof value === "object") return { ...value, src, ...(video ? { mediaType: "video", mimeType: String(value?.mimeType || "video/mp4") } : {}) };
+  return video ? { src, mediaType: "video", mimeType: String(value?.mimeType || "video/mp4") } : src;
 }
 
 export function readMomentsMediaFiles(files, { acceptMedia = false } = {}) {
   const filter = acceptMedia ? isMomentsMediaFile : isMomentsImageFile;
   const selected = Array.from(files || []).filter(filter);
-  return Promise.all(selected.map((file) => new Promise((resolve) => {
+  return Promise.all(selected.map((file) => isLivePhotoFile(file) ? importLivePhotoFile(file) : new Promise((resolve) => {
     const reader = new FileReader();
     reader.onload = () => {
       const src = String(reader.result || "");
@@ -295,7 +299,8 @@ function useMomentsExternalDrop(onFiles, fileFilter, disabled = false) {
     dragDepthRef.current = 0;
     setExternalDragActive(false);
   }, [disabled]);
-  const isFileDrag = (event) => Array.from(event.dataTransfer?.types || []).includes("Files");
+  const isFileDrag = (event) => Array.from(event.dataTransfer?.types || []).includes("Files")
+    || Array.from(event.dataTransfer?.items || []).some((item) => item?.kind === "file");
   const onDragEnter = (event) => {
     if (disabled || !isFileDrag(event)) return;
     event.preventDefault(); event.stopPropagation(); dragDepthRef.current += 1; setExternalDragActive(true);
@@ -363,6 +368,8 @@ const MomentsSortableMediaTile = memo(function MomentsSortableMediaTile({ item, 
       {...(disabled && onOpen ? { role: "button", tabIndex: 0, "aria-disabled": undefined, "aria-label": `查看第 ${index + 1} 张原图`, onKeyDown: (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onOpen(item, index); } } } : {})}
     >
       <MomentsMediaContent item={item} index={index} itemId={itemId} renderMedia={renderMedia} />
+      {isLivePhotoMedia(item) && <span className="moments-live-photo-badge" data-morrow-export-exclude aria-label="Live Photo">LIVE</span>}
+      <OriginalImageMarker image={item} />
       {onRemove && <button type="button" className={removeButtonClassName} onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); onRemove(index, item); }} aria-label={`删除第 ${index + 1} 张图片`}><X size={12} weight="bold" /></button>}
     </div>
   );

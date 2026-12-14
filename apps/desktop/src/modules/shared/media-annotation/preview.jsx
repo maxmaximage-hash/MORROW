@@ -1,12 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
-import { mediaTextLayerForSize, normalizeMediaAnnotationRecipe } from "./index.mjs";
+import { mediaSource, mediaTextLayerForSize, normalizeMediaAnnotationRecipe } from "./index.mjs";
 import { TextAnnotationCanvas, useTextAnnotationFonts } from "../../creation-studio/runtime/modules/shared/text-annotation/index.jsx";
-import { drawQuadPrivacyEffect, normalizeQuadPoints, rectangleQuad } from "./quad-renderer.js";
-
-function pointsForRegion(region, width, height) {
-  const fallback = rectangleQuad(region.x || 0, region.y || 0, region.width || .2, region.height || .2);
-  return normalizeQuadPoints(region.points, fallback).map((point) => ({ x: point.x * width, y: point.y * height }));
-}
+import { renderQuadPrivacyOverlay } from "./quad-renderer.js";
 
 function drawRecipe(canvas, image, recipe, fit = "cover", showPrivacy = true) {
   const width = Math.max(1, canvas.clientWidth || canvas.width || 1);
@@ -25,29 +20,21 @@ function drawRecipe(canvas, image, recipe, fit = "cover", showPrivacy = true) {
   const fittedHeight = sourceHeight * scale;
   const offsetX = (width - fittedWidth) / 2;
   const offsetY = (height - fittedHeight) / 2;
-  const sourceCanvas = document.createElement("canvas");
-  sourceCanvas.width = width;
-  sourceCanvas.height = height;
-  const sourceContext = sourceCanvas.getContext("2d");
-  if (!sourceContext) return;
-  sourceContext.drawImage(image, offsetX, offsetY, fittedWidth, fittedHeight);
-  if (showPrivacy && normalized.privacy.enabled !== false) {
-    normalized.privacy.regions.forEach((region) => {
-      const renderedPoints = pointsForRegion(region, sourceWidth, sourceHeight).map((point) => ({ x: offsetX + point.x * scale, y: offsetY + point.y * scale }));
-      drawQuadPrivacyEffect(context, sourceCanvas, {
-        sourceWidth: width,
-        sourceHeight: height,
-        destinationWidth: width,
-        destinationHeight: height,
-        points: renderedPoints.map((point) => ({ x: point.x / width, y: point.y / height })),
-        effectType: normalized.privacy.effect,
-        intensity: normalized.privacy.intensity,
-      });
+  if (showPrivacy && normalized.privacy.enabled !== false && normalized.privacy.regions.length) {
+    // Filter the complete source image before applying viewport fitting. This
+    // keeps the kernel/grid identical in the editor, lightbox and thumbnails,
+    // and prevents contain letterboxing from becoming translucent blur input.
+    const overlay = renderQuadPrivacyOverlay(image, {
+      regions: normalized.privacy.regions,
+      effectType: normalized.privacy.effect,
+      intensity: normalized.privacy.intensity,
     });
+    context.imageSmoothingEnabled = normalized.privacy.effect !== "pixelate";
+    if (overlay) context.drawImage(overlay, offsetX, offsetY, fittedWidth, fittedHeight);
   }
 }
 
-export function PrivacyPreviewImage({ image, src, fallbackSrc = "", alt = "", className = "", style, fit = "cover", renderBase, showPrivacy = true }) {
+export function PrivacyPreviewImage({ image, src, fallbackSrc = "", alt = "", className = "", style, fit = "cover", renderBase, showPrivacy = true, onContextMenu, children }) {
   const wrapperRef = useRef(null);
   const imageRef = useRef(null);
   const canvasRef = useRef(null);
@@ -55,6 +42,9 @@ export function PrivacyPreviewImage({ image, src, fallbackSrc = "", alt = "", cl
   const [textBox, setTextBox] = useState(null);
   const textFonts = useTextAnnotationFonts();
   const recipe = image?.annotation;
+  // Thumbnails are only display derivatives. Privacy sampling must always use
+  // the same original pixels as the full-size editor, including after reload.
+  const sourceSrc = recipe?.privacy?.regions?.length ? mediaSource(image) || fallbackSrc || src : src;
   const recipeKey = JSON.stringify(recipe || {});
   useLayoutEffect(() => {
     const wrapper = wrapperRef.current;
@@ -84,18 +74,19 @@ export function PrivacyPreviewImage({ image, src, fallbackSrc = "", alt = "", cl
     const observer = new ResizeObserver(redraw);
     observer.observe(wrapper);
     return () => observer.disconnect();
-  }, [src, fit, recipeKey, loaded, showPrivacy]);
+  }, [sourceSrc, fit, recipeKey, loaded, showPrivacy]);
   const textLayer = useMemo(() => {
     const layer = mediaTextLayerForSize(recipe, textBox?.width || 1, textBox?.height || 1);
     return { ...layer, items: layer.items.filter((item) => item.text.trim()) };
   }, [recipeKey, textBox?.width, textBox?.height]);
-  const baseProps = { src, fallbackSrc, alt, className: "privacy-preview-image-base" };
-  return <span ref={wrapperRef} className={`morrow-privacy-preview-image ${className}`.trim()} style={{ ...style, "--morrow-image-fit": fit }}>
-    {renderBase ? renderBase(baseProps) : <img ref={imageRef} src={src} alt={alt} decoding="async" onLoad={(event) => { imageRef.current = event.currentTarget; setLoaded((value) => value + 1); }} onError={(event) => { if (fallbackSrc && fallbackSrc !== src) event.currentTarget.src = fallbackSrc; }} />}
-    {renderBase && <img ref={imageRef} src={src} alt={alt} decoding="async" onLoad={(event) => { imageRef.current = event.currentTarget; setLoaded((value) => value + 1); }} onError={(event) => { if (fallbackSrc && fallbackSrc !== src) event.currentTarget.src = fallbackSrc; }} aria-hidden="true" className="privacy-preview-image-measure" />}
+  const baseProps = { src: sourceSrc, fallbackSrc, alt, className: "privacy-preview-image-base" };
+  return <span ref={wrapperRef} className={`morrow-privacy-preview-image ${className}`.trim()} style={{ ...style, "--morrow-image-fit": fit }} onContextMenu={onContextMenu}>
+    {renderBase ? renderBase(baseProps) : <img ref={imageRef} src={sourceSrc} alt={alt} decoding="async" onLoad={(event) => { imageRef.current = event.currentTarget; setLoaded((value) => value + 1); }} onError={(event) => { if (fallbackSrc && fallbackSrc !== sourceSrc) event.currentTarget.src = fallbackSrc; }} />}
+    {renderBase && <img ref={imageRef} src={sourceSrc} alt={alt} decoding="async" onLoad={(event) => { imageRef.current = event.currentTarget; setLoaded((value) => value + 1); }} onError={(event) => { if (fallbackSrc && fallbackSrc !== sourceSrc) event.currentTarget.src = fallbackSrc; }} aria-hidden="true" className="privacy-preview-image-measure" />}
     <canvas ref={canvasRef} className="morrow-privacy-preview-overlay" aria-hidden="true" />
     {textBox && <span className="media-preview-text-frame" style={{ left: textBox.left, top: textBox.top, width: textBox.width, height: textBox.height, transform: `scale(${textBox.scale})` }}>
       <TextAnnotationCanvas layer={textLayer} width={textBox.width} height={textBox.height} displayScale={textBox.scale} applyFontPreview={textFonts.applyPreview} />
     </span>}
+    {children}
   </span>;
 }

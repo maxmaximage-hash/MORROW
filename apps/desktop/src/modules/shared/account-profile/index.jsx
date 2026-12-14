@@ -1,6 +1,8 @@
+import { MOMENTS_IMAGE_ACCEPT, isLivePhotoFile, importLivePhotoFile } from "../media/live-photo-client.mjs";
 import { useRef } from "react";
 import { ArrowCounterClockwise, ImageSquare, PencilSimple, User, X } from "@phosphor-icons/react";
 import { defineModule } from "../../../platform/modules";
+import { useMomentsExternalImageDrop } from "../moments-editor/index.jsx";
 export { normalizeProfileForPreview, profileValueOrPlaceholder } from "./profile.js";
 
 export const accountProfileModule = defineModule({
@@ -11,21 +13,23 @@ export const accountProfileModule = defineModule({
 });
 
 export function ProfileAssetUploaders({ profile, onUpload, onRecrop, className = "" }) {
+  const avatarDrop = useMomentsExternalImageDrop((files) => onUpload?.("avatar", files));
+  const coverDrop = useMomentsExternalImageDrop((files) => onUpload?.("cover", files));
   return (
     <div className={`two-uploaders ${className}`.trim()}>
       <div className="asset-slot avatar-slot">
-        <label className="asset-uploader avatar-uploader">
+        <label className={`asset-uploader avatar-uploader${avatarDrop.isExternalDragActive ? " is-external-drag" : ""}`} {...avatarDrop.dropProps}>
           {profile.avatar ? <img src={profile.avatar} alt="头像" /> : <User size={25} />}
           <span>{profile.avatar ? "更换头像" : "上传头像"}</span>
-          <input type="file" accept="image/*" hidden onChange={(event) => { onUpload?.("avatar", event.target.files); event.target.value = ""; }} />
+          <input type="file" accept={MOMENTS_IMAGE_ACCEPT} hidden onChange={(event) => { onUpload?.("avatar", event.target.files); event.target.value = ""; }} />
         </label>
         {profile.avatar && <button className="recrop-button" type="button" onClick={() => onRecrop?.("avatar")} aria-label="重新裁切头像"><PencilSimple size={13} weight="bold" /></button>}
       </div>
       <div className="asset-slot cover-slot">
-        <label className="asset-uploader cover-uploader">
+        <label className={`asset-uploader cover-uploader${coverDrop.isExternalDragActive ? " is-external-drag" : ""}`} {...coverDrop.dropProps}>
           {profile.cover ? <img src={profile.cover} alt="背景" /> : <ImageSquare size={25} />}
           <span>{profile.cover ? "更换背景" : "上传背景图"}</span>
-          <input type="file" accept="image/*" hidden onChange={(event) => { onUpload?.("cover", event.target.files); event.target.value = ""; }} />
+          <input type="file" accept={MOMENTS_IMAGE_ACCEPT} hidden onChange={(event) => { onUpload?.("cover", event.target.files); event.target.value = ""; }} />
         </label>
         {profile.cover && <button className="recrop-button" type="button" onClick={() => onRecrop?.("cover")} aria-label="重新裁切背景图"><PencilSimple size={13} weight="bold" /></button>}
       </div>
@@ -35,10 +39,13 @@ export function ProfileAssetUploaders({ profile, onUpload, onRecrop, className =
 
 export function readProfileImage(files) {
   const file = files?.[0];
-  if (!file) return Promise.resolve("");
+  if (!file) return Promise.resolve(null);
+  const sourcePath = String(window.desktop?.getFilePath?.(file) || file?.path || "").trim();
+  const sourceName = String(file.name || "");
+  if (isLivePhotoFile(file)) return importLivePhotoFile(file).then((image) => ({ ...image, sourcePath, sourceName }));
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onload = () => resolve({ src: String(reader.result || ""), sourcePath, sourceName });
     reader.onerror = reject;
     reader.readAsDataURL(file);
   });

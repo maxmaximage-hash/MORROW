@@ -21,7 +21,7 @@ assert.match(planner, /<PrivacyPreviewImage[\s\S]*image=\{image\}/);
 assert.match(planner, /const renderEditorMedia = useMemo\([\s\S]*PrivacyPreviewImage[\s\S]*editorMediaAnnotationMap/ , "发布工作台图片面板必须消费同一份 mediaAnnotations");
 assert.match(planner, /MomentsImageGridEditor images=\{post\.images\}[\s\S]*renderMedia=\{renderEditorMedia\}/, "发布工作台图片缩略图必须通过打码预览渲染");
 assert.match(preview, /const props = \{ key, image, src: getImageSrc\(image\)/);
-assert.match(image, /drawQuadPrivacyEffect\(context, sourceCanvas/);
+assert.match(image, /renderQuadPrivacyOverlay\(image,/, "预览必须在原图坐标生成共享打码图层，再适配视口");
 assert.match(image, /TextAnnotationCanvas layer=\{textLayer\}/, "图片预览必须复用聊天同一文字DOM渲染组件");
 assert.match(image, /normalized\.privacy\.regions/);
 assert.match(styles, /morrow-privacy-preview-overlay/);
@@ -43,7 +43,7 @@ assert.match(editor, /media-annotation-text-panel/, "图片文字面板必须使
 assert.match(editor, /gravity-text-layer[\s\S]*gravity-text-annotation[\s\S]*gravity-text-placeholder/, "图片文字画布必须复用共享文字交互样式");
 assert.match(editor, /onCreatePreset=[\s\S]*onUpdatePreset=[\s\S]*onRenamePreset=[\s\S]*onDeletePreset=/, "图片文字面板必须复用聊天模拟器的文字预设操作");
 assert.match(styles, /\.media-annotation-preview[^}]*height: min\(72vh, 760px\)[^}]*min-height: 0[^}]*aspect-ratio: auto !important/, "预览区必须固定在可视高度内并使用 contain 坐标盒");
-assert.match(renderer, /const blurRadius = Math\.min\(48, 4 \+ \(strength \* 1\.8\)\)/, "模糊强度上限必须映射到足够大的模糊半径");
-assert.match(renderer, /context\.filter = `blur\(\$\{blurRadius\}px\)`[\s\S]*context\.drawImage\(source, 0, 0, width, height\)/, "模糊必须在目标坐标系整图采样，不能缩放偏移选区像素");
+assert.match(renderer, /from "\.\/privacy-raster\.mjs"/, "浏览器必须复用与发布导出相同的图像像素核心");
+assert.doesNotMatch(renderer, /context\.filter\s*=|drawPixelatedRegion/, "图片打码不能再按选区尺寸取样或用透明画布滤镜");
 assert.match(editor, /setSelectedId\(nextItem\.id\)/, "新建区域后必须立即选中，四角和删除操作才可用");
 console.log("媒体打码预览/导出同源契约通过：每图 annotation 进入共享文字 DOM 与隐私 canvas，预览与导出消费同一配方。");

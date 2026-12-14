@@ -16,7 +16,7 @@ const [host, helper, buildScript] = await Promise.all([
 ]);
 
 const directory = "/tmp/MORROW Local/发布文件夹";
-const previousDirectory = "/Volumes/团队文件-MAX线上协作中台/MORROW/MORROW.library/exports/发布文件夹";
+const previousDirectory = "/Volumes/Sample Team/MORROW/MORROW.library/exports/发布文件夹";
 assert.equal(PUBLISH_FOLDER_NAME, "发布文件夹");
 assert.deepEqual(finderSidebarArguments(directory, [previousDirectory]), ["--replace-favorite", directory, "发布文件夹", previousDirectory]);
 assert.equal(isPinnedSidebarMarker({ status: "pinned", directory }, directory), true);

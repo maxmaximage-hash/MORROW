@@ -1,9 +1,10 @@
-const { app, BrowserWindow, Menu, ipcMain, shell } = require("electron");
+const { app, BrowserWindow, Menu, ipcMain, shell, dialog } = require("electron");
 const fs = require("node:fs");
 const http = require("node:http");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { registerCreationDesktopBridge } = require("./creation-desktop.cjs");
+const { registerMediaContextMenu } = require("./media-context-menu.cjs");
 
 const applicationRoot = path.resolve(__dirname, "..");
 const distributionRoot = path.join(applicationRoot, "dist");
@@ -88,7 +89,7 @@ function serveStaticFile(request, response) {
 }
 
 async function startLocalServer() {
-  const { createMorrowApiMiddleware, requireValidMorrowLicense } = await import(hostModuleUrl);
+  const { createMorrowApiMiddleware, requireValidMorrowLicense, resolveMorrowMediaFile } = await import(hostModuleUrl);
   const creationHost = await import(creationHostModuleUrl);
   const { createCreationApiMiddleware } = creationHost;
   const apiMiddleware = createMorrowApiMiddleware();
@@ -121,6 +122,12 @@ async function startLocalServer() {
     baseUrl: applicationUrl,
     getMainWindow: () => mainWindow,
     creationHost,
+    requireValidLicense: requireValidMorrowLicense,
+  });
+  registerMediaContextMenu({
+    ipcMain, Menu, shell, dialog,
+    getMainWindow: () => mainWindow,
+    resolveMediaFile: resolveMorrowMediaFile,
     requireValidLicense: requireValidMorrowLicense,
   });
   return applicationUrl;

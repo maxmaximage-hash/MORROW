@@ -1,0 +1,105 @@
+/* Host UI colors never target the watermark/photo rendering stage. */
+:root[data-ui-theme="dark"] {
+  color-scheme: dark;
+  --surface: #1b1b1b;
+  --surface-soft: #252525;
+  --surface-mute: #121212;
+  --line: #414141;
+  --line-strong: #555555;
+  --text: #f2f2f2;
+  --muted: #b8b8b8;
+  --accent: #d6b474;
+  --accent-soft: #3b3222;
+  --shadow-soft: 0 6px 24px #0003;
+  color: var(--text);
+  background: var(--surface-mute);
+}
+
+html[data-ui-theme="dark"] body,
+html[data-ui-theme="dark"] .morrow-watermark-embedded {
+  background: var(--surface-mute);
+  color: var(--text);
+}
+
+html[data-ui-theme="dark"] :is(.card, .wm-panel-body, .preset-dialog, .font-picker-menu, .font-option-row) {
+  background: var(--surface) !important;
+  border-color: var(--line) !important;
+  color: var(--text);
+}
+
+html[data-ui-theme="dark"] :is(.form-card, .export-actions, .preset-dialog) :is(input:not([type="range"]):not([type="color"]):not([type="checkbox"]):not([type="radio"]), select, textarea),
+html[data-ui-theme="dark"] :is(.range-row output, .font-picker-button, .font-picker-arrow) {
+  background: var(--surface-mute) !important;
+  border-color: var(--line) !important;
+  color: var(--text) !important;
+}
+
+html[data-ui-theme="dark"] :is(.form-card label, .preview-toolbar span, .hint, .font-option, .preset-dialog h3) {
+  color: var(--text) !important;
+}
+
+html[data-ui-theme="dark"] :is(.preview-toolbar button, .preset-dialog button, .preset-actions button, .rotate-field button) {
+  color: var(--text) !important;
+  background: var(--surface-soft) !important;
+  border-color: var(--line) !important;
+}
+
+html[data-ui-theme="dark"] .wm-panel summary {
+  background: var(--surface-soft) !important;
+}
+
+html[data-ui-theme="dark"] :is(.font-option-row:hover, .font-option:hover, .font-group-label, .hint) {
+  background: var(--surface-soft) !important;
+  border-color: var(--line) !important;
+}
+
+html[data-ui-theme="dark"] :is(.segmented button.active, .preset-dialog button.primary, .font-option-row.active) {
+  background: var(--accent-soft) !important;
+  color: #e6cd9d !important;
+}
+
+html[data-ui-theme="dark"] .watermark-style label:has(input:checked) {
+  color: #e6cd9d !important;
+  border-color: #a58a55 !important;
+}
+
+html[data-ui-theme="dark"] :is(.preset-bar, .position-grid button, .preview-card .export-actions, .preview-card .export-actions .export-quality-value) {
+  color: var(--text) !important;
+  border-color: var(--line) !important;
+  background: var(--surface-soft) !important;
+}
+
+html[data-ui-theme="dark"] .position-grid button.active {
+  background: var(--accent-soft) !important;
+  border-color: #d6b474 !important;
+}
+
+html[data-ui-theme="dark"] .preview-card .export-actions :is(.export-mode-switch, .export-collision-switch) {
+  background: var(--surface-mute) !important;
+  border-color: var(--line) !important;
+}
+
+html[data-ui-theme="dark"] .preview-card .export-actions :is(.export-mode-switch, .export-collision-switch) button:not(.active) {
+  color: var(--muted) !important;
+  background: transparent !important;
+}
+
+html[data-ui-theme="dark"] .preview-card .export-actions :is(.export-mode-switch, .export-collision-switch) button:hover:not(.active) {
+  color: var(--text) !important;
+  background: var(--surface-soft) !important;
+}
+
+html[data-ui-theme="dark"] .preview-card .export-actions :is(.export-mode-switch, .export-collision-switch) button.active {
+  color: #19150d !important;
+  background: var(--accent) !important;
+  border-color: var(--accent) !important;
+}
+
+html[data-ui-theme="dark"] .form-card :is(input, select, textarea, .font-picker-button, .font-picker-arrow):focus {
+  outline-color: #d6b47466 !important;
+  border-color: var(--accent) !important;
+}
+
+html[data-ui-theme="dark"] input[type="range"]::-webkit-slider-runnable-track {
+  background: linear-gradient(to right, var(--accent) 0%, var(--accent) var(--range-progress), #454545 var(--range-progress), #454545 100%) !important;
+}

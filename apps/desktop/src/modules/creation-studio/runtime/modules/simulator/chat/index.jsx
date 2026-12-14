@@ -1,3 +1,4 @@
+import { MOMENTS_IMAGE_ACCEPT, isLivePhotoFile, importLivePhotoFile } from "../../../../../shared/media/live-photo-client.mjs";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { DndContext, PointerSensor, closestCenter, useSensor, useSensors } from "@dnd-kit/core";
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
@@ -187,6 +188,7 @@ function normalizeMessage(message = {}) {
     text: message.text || "",
     quote: message.quote || "",
     image: message.image || message.media || "",
+    ...(message.mediaAsset ? { mediaAsset: message.mediaAsset } : {}),
     fileName: message.fileName || "",
     duration: Math.max(1, Math.min(60, Number(message.duration) || 1)),
     unread: Boolean(message.unread),
@@ -232,6 +234,7 @@ export function normalizeChat(value, stableSeed = "") {
       name: value.self?.name ?? value.selfName ?? fallback.self.name,
       avatar: value.self?.avatar ?? value.selfAvatar ?? fallback.self.avatar,
       avatarSource: value.self?.avatarSource || null,
+      avatarMedia: value.self?.avatarMedia || null,
       avatarSourceStatus: value.self?.avatarSourceStatus || "",
       avatarSourceSnapshot: Boolean(value.self?.avatarSourceSnapshot),
     },
@@ -240,6 +243,7 @@ export function normalizeChat(value, stableSeed = "") {
       name: value.peer?.name ?? value.title ?? fallback.peer.name,
       avatar: value.peer?.avatar ?? value.peerAvatar ?? fallback.peer.avatar,
       avatarSource: value.peer?.avatarSource || null,
+      avatarMedia: value.peer?.avatarMedia || null,
       avatarSourceStatus: value.peer?.avatarSourceStatus || "",
       avatarSourceSnapshot: Boolean(value.peer?.avatarSourceSnapshot),
     },
@@ -436,11 +440,19 @@ function EditableMessageTime({ value, canClear, onCommit, onSelect }) {
   );
 }
 
-function fileToData(file, callback) {
+async function fileToData(file, callback) {
   if (!file) return;
+  if (isLivePhotoFile(file)) {
+    try {
+      const mediaAsset = await importLivePhotoFile(file, { stableMedia: true });
+      callback({ media: mediaAsset.src, mediaAsset, fileName: file.name, mimeType: "image/jpeg", mode: "image" });
+    } catch (error) { window.alert(error?.message || "Live Photo 导入失败"); }
+    return;
+  }
   const reader = new FileReader();
   reader.onload = () => callback({
     media: String(reader.result || ""),
+    mediaAsset: null,
     fileName: file.name || "文件",
     mimeType: file.type || "",
     mode: file.type?.startsWith("image/") ? "image" : "file",
@@ -1278,7 +1290,7 @@ function IdentityField({ label, identity, onChange, onOpenPeople }) {
     <div className="chat-identity-field">
       <label className="chat-identity-avatar">
         {identity.avatar ? <img src={identity.avatar} alt={`${label}头像`} /> : <ImageSquare size={22} />}
-        <input type="file" accept="image/*" hidden onChange={(event) => fileToData(event.target.files?.[0], ({ media }) => onChange({ avatar: media }))} />
+        <input type="file" accept={MOMENTS_IMAGE_ACCEPT} hidden onChange={(event) => fileToData(event.target.files?.[0], ({ media, mediaAsset }) => onChange({ avatar: media, avatarMedia: mediaAsset || null }))} />
       </label>
       <div className="chat-identity-copy">
         <div className="chat-identity-heading">
@@ -1394,7 +1406,7 @@ function SenderInput({ side, label, identity, draft, onDraftChange, onToggleVoic
     onSend();
   };
   const handleDragEnter = (event) => {
-    if (!dataTransferHasImage(event.dataTransfer?.items)) return;
+    if (!dataTransferHasImage(event.dataTransfer?.items, event.dataTransfer?.types)) return;
     event.preventDefault();
     dragDepthRef.current += 1;
     setImageDragging(true);
@@ -1416,7 +1428,7 @@ function SenderInput({ side, label, identity, draft, onDraftChange, onToggleVoic
       className={`chat-sender-input is-${side}${imageDragging ? " is-image-dragging" : ""}`}
       onDragEnter={handleDragEnter}
       onDragOver={(event) => {
-        if (dataTransferHasImage(event.dataTransfer?.items)) {
+        if (dataTransferHasImage(event.dataTransfer?.items, event.dataTransfer?.types)) {
           event.preventDefault();
           event.dataTransfer.dropEffect = "copy";
         }
@@ -1444,7 +1456,7 @@ function SenderInput({ side, label, identity, draft, onDraftChange, onToggleVoic
               <button type="button" role="menuitem" onClick={() => { setAttachmentOpen(false); onDraftChange({ mode: "transfer", text: "", amount: "", media: "", fileName: "", mimeType: "" }); }}><ArrowsLeftRight size={18} /><span>转账</span></button>
             </div>
           )}
-          <input ref={fileInputRef} type="file" accept="image/*" hidden onChange={(event) => { fileToData(event.target.files?.[0], onDraftChange); event.target.value = ""; }} />
+          <input ref={fileInputRef} type="file" accept={MOMENTS_IMAGE_ACCEPT} hidden onChange={(event) => { fileToData(event.target.files?.[0], onDraftChange); event.target.value = ""; }} />
         </div>
         <button className="chat-control-button" type="button" onClick={onClear} aria-label={`${label}清空`}><X size={18} /></button>
         <button className="chat-send-button" type="button" onClick={onSend} title="回车发送；Command + 回车换行"><PaperPlaneRight size={18} weight="fill" /><span>发送</span></button>
@@ -1484,7 +1496,7 @@ function HistoryEditor({ state, onChange, onToggleVoice, onPickFile, onInsert, o
               <button type="button" role="menuitem" onClick={() => { setAttachmentOpen(false); onChange({ type: "transfer", amount: message.amount || "", transferStatus: "pending", transferReceipt: false, image: "", fileName: "" }); }}><ArrowsLeftRight size={18} /><span>转账</span></button>
             </div>
           )}
-          <input ref={fileInputRef} type="file" accept="image/*" hidden onChange={(event) => { fileToData(event.target.files?.[0], onPickFile); event.target.value = ""; }} />
+          <input ref={fileInputRef} type="file" accept={MOMENTS_IMAGE_ACCEPT} hidden onChange={(event) => { fileToData(event.target.files?.[0], onPickFile); event.target.value = ""; }} />
         </div>
         <button className={message.type === "text" ? "active" : ""} type="button" onClick={() => onChange({ type: "text" })}>文字</button>
       </div>
@@ -1531,6 +1543,7 @@ function draftAsMessage(draft, direction, id) {
     text: draft.text,
     duration: draft.duration,
     image: draft.media,
+    mediaAsset: draft.mediaAsset || null,
     fileName: draft.fileName,
     transcript: "",
     transcriptExpanded: false,
@@ -1881,7 +1894,7 @@ export function ChatStudio({
 
   const changeEdit = (patch) => setEditState((current) => current ? { ...current, draft: normalizeMessage({ ...current.draft, ...patch, id: current.draft.id }) } : current);
   const toggleEditVoice = () => changeEdit({ type: editState?.draft.type === "voice" ? "text" : "voice" });
-  const pickEditFile = ({ media, fileName, mode }) => changeEdit({ type: mode, image: media, fileName });
+  const pickEditFile = ({ media, mediaAsset, fileName, mode }) => changeEdit({ type: mode, image: media, mediaAsset, fileName });
   const insertMessage = (offset) => {
     if (!editState) return;
     const baseIndex = editState.kind === "insert" ? editState.insertIndex : normalized.messages.findIndex((message) => message.id === editState.messageId);

@@ -7,6 +7,7 @@ import path from "node:path";
 import {
   libraryMasterRef,
   libraryThumbnailRef,
+  readLibraryAssetOriginal,
   storeLibraryImageBuffer,
   verifyLibraryAsset,
 } from "../src/modules/shared/media/library-image-store.mjs";
@@ -26,8 +27,8 @@ const digest = (buffer) => crypto.createHash("sha256").update(buffer).digest("he
 const counts = [4, 2, 4, 6, 3, 6, 6, 3, 4, 2, 6, 9];
 const temporaryRoot = await fs.mkdtemp(path.join(os.tmpdir(), "morrow-library-assets-test-"));
 const libraryDirectory = path.join(temporaryRoot, "Fixture.library");
-const projectDirectory = path.join(libraryDirectory, "records", "creation", "moments", "白瓜");
-const projectFilePath = path.join(projectDirectory, "白瓜-朋友圈搭建方案.json");
+const projectDirectory = path.join(libraryDirectory, "records", "creation", "moments", "示例甲");
+const projectFilePath = path.join(projectDirectory, "示例甲-朋友圈搭建方案.json");
 await fs.mkdir(projectDirectory, { recursive: true });
 
 try {
@@ -54,11 +55,11 @@ try {
   let cursor = 0;
   const legacyProject = {
     schemaVersion: 6,
-    projectId: "fixture-whitegourd",
-    projectName: "白瓜",
+    projectId: "fixture-example",
+    projectName: "示例甲",
     exportDirectory: "/legacy/second-fact-root",
     profile: {
-      nickname: "白瓜",
+      nickname: "示例甲",
       avatar: dataUrls[0],
       avatarOriginal: dataUrls[0],
       cover: dataUrls[1],
@@ -142,6 +143,39 @@ try {
     ...["avatarAsset", "avatarOriginalAsset", "coverAsset", "coverOriginalAsset"].map((field) => storedProject.profile[field]?.hash).filter(Boolean),
   ]);
   assert.deepEqual(new Set(Object.keys(index.assets)), uniqueReferencedHashes, "Library index must contain one canonical record per standardized image");
+
+  // Profile originals dragged from Eagle keep the immutable item identity in
+  // the asset index without creating a second full original under MORROW's
+  // Library. Delivery can resolve the current file from the .info folder.
+  const eagleLibrary = path.join(temporaryRoot, "Eagle.fixture.library");
+  const eagleInfoDirectory = path.join(eagleLibrary, "images", "PROFILE-ITEM-001.info");
+  const eagleSourcePath = path.join(eagleInfoDirectory, "renamed-profile.png");
+  await fs.mkdir(eagleInfoDirectory, { recursive: true });
+  await fs.writeFile(eagleSourcePath, sourceBuffers[0]);
+  const externalProject = {
+    schemaVersion: 8,
+    projectId: "external-profile",
+    projectName: "外部头像",
+    profile: {
+      nickname: "外部头像",
+      avatar: dataUrls[0],
+      avatarOriginal: dataUrls[0],
+      avatarOriginalSource: { sourcePath: eagleSourcePath, sourceName: "renamed-profile.png" },
+      cover: "",
+      coverOriginal: "",
+      signature: "",
+    },
+    posts: [{ id: "external-profile-post", images: [] }],
+  };
+  const externalStored = await persistMomentsProjectAssets(externalProject, { libraryDirectory });
+  const externalHash = externalStored.project.profile.avatarOriginalAsset.hash;
+  const externalAsset = (await assetStats()).index.assets[externalHash];
+  const externalOriginal = (externalAsset.originals || []).find((item) => item.storage === "external" && item.eagleItemId === "PROFILE-ITEM-001");
+  assert.ok(externalOriginal, "Eagle profile original provenance must be indexed");
+  assert.equal(externalOriginal.ref, undefined, "Eagle profile original must not be duplicated into MORROW Library");
+  assert.equal(externalOriginal.bytes, sourceBuffers[0].length, "Eagle profile original byte count must be retained");
+  const resolvedExternal = await readLibraryAssetOriginal(libraryDirectory, { assetId: `sha256:${externalHash}`, hash: externalHash, profileAssetKey: "avatar" });
+  assert.equal(resolvedExternal.eagleItemId, "PROFILE-ITEM-001", "profile delivery must select the role-specific Eagle original");
   console.log(JSON.stringify({
     result: "ok",
     posts: storedProject.posts.length,
