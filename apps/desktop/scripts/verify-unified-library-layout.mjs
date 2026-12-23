@@ -57,18 +57,37 @@ const staleResponse = await fetch(`${baseUrl}/api/morrow/library-save`, {
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify({ sessionId: created.sessionId, expectedRevision: 0, state }),
 });
-assert.equal(staleResponse.status, 500, "A stale writer must be rejected instead of overwriting a newer revision");
+assert.equal(staleResponse.status, 409, "A stale writer must be rejected instead of overwriting a newer revision");
 const afterConflict = JSON.parse(await fs.readFile(path.join(created.directory, "manifest.json"), "utf8"));
 assert.equal(afterConflict.revision, 1, "A rejected stale write must not change the Library revision");
 
 const legacyDirectory = path.join(firstManager.root, `旧版兼容验收-${Date.now()}.morrow`);
 await fs.mkdir(legacyDirectory, { recursive: true });
+// A remembered path or an empty directory is not a usable Library. A failed
+// open must leave the published settings and the original save session intact.
+const settingsPath = path.join(firstManager.root, ".morrow-settings.json");
+const before = await fs.readFile(settingsPath, "utf8");
+const legacyRecord = path.join(legacyDirectory, "records", "library.json");
+for (const invalid of [null, "{", '{"planner":{"posts":[]}}']) {
+  if (invalid !== null) {
+    await fs.mkdir(path.dirname(legacyRecord), { recursive: true });
+    await fs.writeFile(legacyRecord, invalid);
+  }
+  const failed = await fetch(`${baseUrl}/api/morrow/library-open`, {
+    method: "POST", body: JSON.stringify({ directory: legacyDirectory }),
+  });
+  assert.equal(failed.ok, false, "missing or broken records must not activate a blank Library");
+  assert.equal(await fs.readFile(settingsPath, "utf8"), before);
+  assert.equal((await request("library")).sessionId, created.sessionId);
+  assert.equal(await fs.stat(path.join(legacyDirectory, "manifest.json")).catch(() => null), null);
+}
+await fs.writeFile(legacyRecord, JSON.stringify(state));
 const legacyOpened = await request("library-open", {
   method: "POST",
   body: JSON.stringify({ directory: legacyDirectory }),
 });
 assert.equal(legacyOpened.directory, legacyDirectory, "An existing .morrow Library must remain openable during the .library transition");
-assert.equal(legacyOpened.state, null, "Opening a blank legacy Library must not invent user content");
+assert.deepEqual(legacyOpened.state, state, "A valid legacy record must reopen unchanged");
 const legacySocialResponse = await fetch(`${baseUrl}/api/morrow/creation/social-library`);
 assert.equal(legacySocialResponse.ok, true, "Creation and people-library APIs must remain available for an active legacy .morrow Library");
 await request("library-open", {

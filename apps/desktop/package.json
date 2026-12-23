@@ -1,7 +1,7 @@
 {
   "name": "morrow",
   "productName": "MORROW",
-  "version": "5.42.0",
+  "version": "5.55.0",
   "description": "朋友圈内容资产、排期与发布工作系统",
   "author": "MAX BRAIN",
   "private": true,
@@ -33,6 +33,7 @@
     "test:integrity": "node scripts/verify-library-integrity.mjs",
     "test:unified-library": "node scripts/verify-unified-library-layout.mjs",
     "test:library-create": "node scripts/verify-library-create-transaction.mjs",
+    "test:library-open": "electron scripts/verify-library-open-browser.cjs",
     "test:library-read": "node scripts/verify-library-read-preservation.mjs",
     "test:profile": "node scripts/verify-profile-empty-fields.mjs",
     "test:profile-drop": "node scripts/verify-profile-external-drop.mjs",
@@ -80,7 +81,7 @@
     "test:planner-edit-complete": "node scripts/verify-planner-edit-complete.mjs",
     "test:planner-day-summary-legibility": "node scripts/verify-planner-day-summary-legibility.mjs",
     "test:shared-moments-editor-core": "node scripts/verify-shared-moments-editor-core.mjs",
-    "test:publish-collection": "node scripts/verify-publish-collection-action.mjs",
+    "test:publish-collection": "npm run desktop:native && node scripts/verify-live-poster-repack.mjs && node scripts/verify-publish-collection-action.mjs && node scripts/verify-publish-live-photo.mjs && node scripts/verify-iphone-live-package.mjs",
     "test:planner-quick-range": "node scripts/verify-planner-quick-range.mjs",
     "test:publish-folder-finder": "node scripts/verify-publish-folder-finder.mjs",
     "test:publish-performance": "node scripts/verify-publish-prepare-performance.mjs",
@@ -106,6 +107,7 @@
     "test:moments-workspace-parity": "electron scripts/verify-moments-workspace-parity-browser.cjs",
     "test:moments-timeline-annotation": "electron scripts/verify-moments-timeline-annotation-browser.cjs",
     "test:library-originals": "node scripts/verify-library-originals.mjs",
+    "test:auto-delivery": "npm run desktop:native && node scripts/verify-delivery-source.mjs && node scripts/verify-delivery-assets.mjs && node scripts/verify-auto-delivery.mjs && node scripts/verify-baidu-delivery.cjs",
     "test:moments-delivery": "node scripts/verify-moments-delivery.mjs && node scripts/verify-moments-delivery-source-binding.mjs",
     "test:moments-delivery-picker-order": "node scripts/verify-moments-delivery-picker-order.mjs",
     "test:moments-delivery-browser": "electron scripts/verify-moments-delivery-browser.cjs",
@@ -176,20 +178,20 @@
       ],
       "identity": "-",
       "hardenedRuntime": false,
-      "artifactName": "MORROW-5.42-macOS-${arch}.${ext}",
+      "artifactName": "MORROW-5.55-macOS-${arch}.${ext}",
       "extendInfo": {
-        "CFBundleShortVersionString": "5.42",
-        "CFBundleVersion": "5.42",
+        "CFBundleShortVersionString": "5.55",
+        "CFBundleVersion": "5.55",
         "LSMultipleInstancesProhibited": true,
-        "CFBundleDisplayName": "MORROW 5.42"
+        "CFBundleDisplayName": "MORROW 5.55"
       }
     },
     "dmg": {
-      "title": "MORROW 5.42",
+      "title": "MORROW 5.55",
       "sign": false,
-      "artifactName": "MORROW-5.42-macOS-${arch}.${ext}"
+      "artifactName": "MORROW-5.55-macOS-${arch}.${ext}"
     },
-    "artifactName": "MORROW-5.42-macOS-${arch}.${ext}"
+    "artifactName": "MORROW-5.55-macOS-${arch}.${ext}"
   },
   "license": "MIT"
 }

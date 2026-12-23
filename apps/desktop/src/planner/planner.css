@@ -673,10 +673,12 @@
 .editor-fancy-text-panel > footer small { color: #928e85; font-size: 8px; line-height: 1.45; }
 .editor-fancy-text-panel > footer button { height: 30px; flex: 0 0 auto; padding: 0 11px; border-radius: 7px; color: #fff; background: #24231f; font-size: 9px; font-weight: 800; }
 .editor-fancy-text-panel > footer button:disabled { opacity: .38; cursor: not-allowed; }
-.editor-publish-actions { display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; }
+.editor-publish-actions { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 7px; }
 .editor-auto-sync-note { margin: 0; color: #78756d; font-size: 11px; line-height: 1.5; }
 .editor-prepare-publish { width: 100%; min-width: 0; height: 38px; display: flex; align-items: center; justify-content: center; gap: 6px; border-radius: 6px; color: #fff; font-size: 10px; font-weight: 700; white-space: nowrap; }
 .editor-prepare-publish { background: #08bd68; }
+.editor-prepare-publish.editor-iphone-share { background: #1768c5; }
+.editor-prepare-progress.is-error > div span { white-space: normal; overflow-wrap: anywhere; }
 .editor-prepare-publish:disabled { opacity: .5; cursor: not-allowed; }
 .editor-prepare-progress { display: grid; gap: 6px; padding: 8px 9px; border: 1px solid #45443f; border-radius: 6px; color: #d8d5ce; background: rgba(255,255,255,.035); }
 .editor-prepare-progress > div { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 8px; }

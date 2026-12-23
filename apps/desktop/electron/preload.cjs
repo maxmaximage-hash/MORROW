@@ -19,6 +19,7 @@ const invokeCreation = (operation, payload) => invokeDesktop("creation:desktop-i
 contextBridge.exposeInMainWorld("morrowDesktop", {
   platform: process.platform,
   isDesktop: true,
+  shareIphone: (token) => invokeDesktop("morrow:share-iphone", token),
   showMediaContextMenu: (source) => invokeDesktop("morrow:show-media-context-menu", source),
   onBeforeClose: (callback) => {
     const listener = () => void callback();
@@ -61,12 +62,17 @@ contextBridge.exposeInMainWorld("desktop", {
   saveSimulatorExport: (dataUrl, name) => invokeCreation("saveSimulatorExport", { dataUrl, name }),
   getFilePath: (file) => { try { return webUtils.getPathForFile(file); } catch { return ""; } },
   inspectOriginals: (payload) => invokeCreation("inspectOriginals", payload),
+  deliveryCopy: (payload) => invokeCreation("deliveryCopy", payload),
+  onDeliveryProgress: (callback) => {
+    const listener = (_event, progress) => callback(progress);
+    ipcRenderer.on("creation:delivery-progress", listener);
+    return () => ipcRenderer.removeListener("creation:delivery-progress", listener);
+  },
   deliveryBegin: (payload) => invokeCreation("deliveryBegin", payload),
   deliveryCancelBegin: (payload) => invokeCreation("deliveryCancelBegin", payload),
   deliveryAppend: (payload) => invokeCreation("deliveryAppend", payload),
   deliveryFinish: (payload) => invokeCreation("deliveryFinish", payload),
   deliveryAbort: (payload) => invokeCreation("deliveryAbort", payload),
-  deliveryReveal: (payload) => invokeCreation("deliveryReveal", payload),
   capturePreviewPixels: (options) => invokeCreation("capturePreviewPixels", options),
   listChatArchives: () => invokeCreation("listChatArchives"),
   getChatArchiveSettings: () => invokeCreation("getChatArchiveSettings"),

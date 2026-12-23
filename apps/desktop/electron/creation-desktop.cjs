@@ -389,10 +389,34 @@ async function capturePreviewPixels(parentWindow, payload = {}) {
   }
 }
 
-function registerCreationDesktopBridge({ baseUrl, getMainWindow, creationHost, requireValidLicense }) {
-  const deliveryDirectories = new Set();
+function registerCreationDesktopBridge({ baseUrl, getMainWindow, creationHost, requireValidLicense, deliveryServices }) {
+  let deliveryCoordinator;
+  function autoDelivery() {
+    if (!deliveryCoordinator) deliveryCoordinator = import("../src/modules/creation-studio/host/auto-delivery.mjs").then(({ createAutoDelivery }) => {
+      const drive = require("./baidu-delivery.cjs");
+      let lastSent = 0;
+      return createAutoDelivery({
+        creationHost,
+        async assertLicense() {
+          if (!(await requireValidLicense())?.valid) throw new Error("授权已失效，请重新授权后再上传");
+        },
+        downloads: app.getPath("downloads"),
+        uploadAndShare: (options) => drive.uploadAndShare({ ...options, parentWindow: getMainWindow() }),
+        ...deliveryServices,
+        onProgress(progress) {
+          const window = getMainWindow();
+          if (!window || window.isDestroyed()) return;
+          const now = Date.now();
+          if (progress.current > 1 && progress.current !== progress.total && now - lastSent < 80) return;
+          lastSent = now;
+          window.webContents.send("creation:delivery-progress", progress);
+        },
+      });
+    });
+    return deliveryCoordinator;
+  }
   const mainWindow = getMainWindow?.();
-  mainWindow?.once?.("closed", () => { void creationHost.abortAllCreationDeliveries?.().catch(() => {}); });
+  mainWindow?.once?.("closed", () => { void deliveryCoordinator?.then(coordinator => coordinator.cancelAll()); void creationHost.abortAllCreationDeliveries?.().catch(() => {}); });
   ipcMain.removeHandler("creation:desktop-invoke");
   ipcMain.handle("creation:desktop-invoke", async (event, operation, payload = {}) => {
     const parentWindow = getMainWindow?.();
@@ -531,35 +555,18 @@ function registerCreationDesktopBridge({ baseUrl, getMainWindow, creationHost, r
         return saveSimulatorExport(payload.dataUrl, payload.name, assertLicense);
       case "inspectOriginals":
         return creationHost.inspectCreationOriginals(payload);
-      case "deliveryBegin": {
-        const chosen = await showOpenDialog(parentWindow, {
-          title: "选择交付输出位置",
-          message: "将在所选位置新建客户交付文件夹，保留原图并按排版顺序重命名",
-          defaultPath: app.getPath("downloads"),
-          properties: ["openDirectory", "createDirectory"],
-        });
-        if (chosen.canceled || !chosen.filePaths[0]) return { canceled: true };
-        await assertLicense();
-        return creationHost.beginCreationDelivery({ project: payload.project, destination: chosen.filePaths[0], requestId: payload.requestId, selectedFolders: payload.selectedFolders });
-      }
+      case "deliveryCopy":
+        return (await autoDelivery()).control(payload);
+      case "deliveryBegin":
+        return (await autoDelivery()).begin(payload);
       case "deliveryCancelBegin":
         return creationHost.cancelCreationDeliveryBegin(payload.requestId);
       case "deliveryAppend":
         return creationHost.appendCreationDelivery(payload);
-      case "deliveryFinish": {
-        const result = await creationHost.finishCreationDelivery(payload.sessionId);
-        if (result.directory) deliveryDirectories.add(result.directory);
-        return result;
-      }
+      case "deliveryFinish":
+        return (await autoDelivery()).finish(payload.sessionId);
       case "deliveryAbort":
-        return creationHost.abortCreationDelivery(payload.sessionId);
-      case "deliveryReveal": {
-        const directory = path.resolve(String(payload.directory || ""));
-        if (!deliveryDirectories.has(directory)) throw new Error("只能打开本次已完成的交付目录");
-        const error = await shell.openPath(directory);
-        if (error) throw new Error(error);
-        return { directory };
-      }
+        return deliveryCoordinator ? (await deliveryCoordinator).abort(payload.sessionId) : creationHost.abortCreationDelivery(payload.sessionId);
       case "capturePreviewPixels": {
         const result = await capturePreviewPixels(parentWindow, payload);
         await assertLicense();

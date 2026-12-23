@@ -41,7 +41,7 @@ const hostCollection = hostSource.slice(
 assert.doesNotMatch(hostCollection, /await ensureLibrary\(/, "collection must not recreate or validate the full NAS Library tree");
 assert.match(hostCollection, /path\.join\(morrowDataRoot, "\.runtime", "publish-staging"\)/, "internal collection staging must stay on the local SSD");
 assert.doesNotMatch(hostCollection, /temporaryRoot: libraryPath\(/, "publish image transforms must not create temporary directories on the NAS Library");
-assert.match(hostCollection, /temporaryRoot: localPublishWatermarkRuntimeDirectory/, "publish image transforms must use the local SSD runtime");
+assert.doesNotMatch(hostCollection, /prepareMorrowPublishedImage|renderMediaAnnotationBuffer|normalizeMorrowExportOptions/, "original collection may not render or re-encode media");
 
 let requestStarted = false;
 let clipboardStarted = false;

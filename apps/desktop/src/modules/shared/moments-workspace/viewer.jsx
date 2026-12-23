@@ -67,6 +67,16 @@ export function useMomentsImageViewer(defaults = {}) {
     onAnnotationChange?.(target, index, recipe, session.options);
   }, [commitSession]);
 
+  const changeLivePhoto = useCallback((sessionId, index, enabled) => {
+    const session = sessionRef.current;
+    if (!session || session.id !== sessionId || session.index !== index) return;
+    const target = session.items[index];
+    if (!target || !defaultsRef.current.onLivePhotoChange?.(target, enabled, session.options)) return;
+    const items = session.items.slice();
+    items[index] = { ...target, livePhotoEnabled: enabled };
+    commitSession({ ...session, items });
+  }, [commitSession]);
+
   const contextMenu = useCallback((sessionId, event, image, index) => {
     const session = sessionRef.current;
     if (session?.id !== sessionId) return;
@@ -82,6 +92,7 @@ export function useMomentsImageViewer(defaults = {}) {
     onClose={close}
     onIndexChange={(index) => changeIndex(state.id, index)}
     onAnnotationChange={(image, index, recipe) => changeAnnotation(state.id, image, index, recipe)}
+    onLivePhotoChange={defaults.onLivePhotoChange ? (index, enabled) => changeLivePhoto(state.id, index, enabled) : undefined}
     onContextMenu={(event, image, index) => contextMenu(state.id, event, image, index)}
   />, document.body) : null;
 

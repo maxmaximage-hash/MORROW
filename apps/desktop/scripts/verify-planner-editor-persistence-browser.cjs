@@ -86,7 +86,8 @@ async function publishedAnnotationState(window, imageIndex) {
   return window.webContents.executeJavaScript(`(() => {
     const asset = window.__plannerDurable.assets.find((item) => item.id === 'published-edit-asset');
     const post = window.__plannerDurable.posts.find((item) => item.id === 'published-edit-post');
-    const annotationEntry = Object.entries(asset.mediaAnnotations.byMediaId).find(([, recipe]) => recipe.sourceRef === asset.images[${imageIndex}]);
+    const image = asset.images[${imageIndex}];
+    const annotationEntry = Object.entries(asset.mediaAnnotations.byMediaId).find(([id, recipe]) => image?.id ? id === image.id : recipe.sourceRef === (image?.src || image));
     const mediaId = annotationEntry?.[0];
     const { mediaAnnotations, ...publishedContent } = post.scheduleSnapshot;
     return {
@@ -179,8 +180,10 @@ async function verifyPrivacyToggle(window) {
 
 async function run() {
   const { createServer } = await import("vite");
+  const { default: react } = await import("@vitejs/plugin-react");
   const installed = installedMediaSnapshot();
-  const server = await createServer({ root, logLevel: "error", plugins: [watermarkFixturePlugin(), ...(installed ? [installed.plugin] : [])], server: { host: "127.0.0.1", port: 0, strictPort: false } });
+  // Do not warm the application's real Library through vite.config.js.
+  const server = await createServer({ root, configFile: false, logLevel: "error", plugins: [react(), watermarkFixturePlugin(), ...(installed ? [installed.plugin] : [])], server: { host: "127.0.0.1", port: 4187, strictPort: true } });
   await server.listen();
   const address = server.httpServer.address();
   const window = new BrowserWindow({
@@ -283,7 +286,8 @@ async function run() {
     await setAnnotationIntensity(window, 18);
     await waitFor(window, `(() => {
       const asset = window.__plannerDurable.assets.find((item) => item.id === 'published-edit-asset');
-      return Object.values(asset.mediaAnnotations.byMediaId).some((recipe) => recipe.sourceRef === asset.images[1] && recipe.privacy.regions.length === 1 && recipe.privacy.effect === 'pixelate' && recipe.privacy.intensity === 18);
+      const image = asset.images[1];
+      return Object.entries(asset.mediaAnnotations.byMediaId).some(([id, recipe]) => (image?.id ? id === image.id : recipe.sourceRef === (image?.src || image)) && recipe.privacy.regions.length === 1 && recipe.privacy.effect === 'pixelate' && recipe.privacy.intensity === 18);
     })()`, "已发布图片打码没有即时持久化到资产");
     await closeAnnotationAndLightbox(window);
     const firstAnnotated = await publishedAnnotationState(window, 1);
@@ -344,7 +348,11 @@ async function run() {
     }
     await new Promise((resolve) => setTimeout(resolve, 120));
     window.webContents.sendInputEvent({ type: "mouseUp", x: points.to.x, y: points.to.y, button: "left", clickCount: 1 });
-    await waitFor(window, "window.__plannerDurable.assets.find((item) => item.id === 'timeline-nine-asset')?.images?.[0] !== window.__plannerInitialNineImages[0]", "九图拖动顺序未立即落盘", 240);
+    await waitFor(window, `(() => {
+      const identity = (image) => image?.id || image?.src || image;
+      const images = window.__plannerDurable.assets.find((item) => item.id === 'timeline-nine-asset')?.images;
+      return images?.length === 9 && identity(images[0]) !== identity(window.__plannerInitialNineImages[0]);
+    })()`, "九图拖动顺序未立即落盘", 240);
 
     await setFormValue(window, ".planner-editor-grid input[type=date]", "2026-08-28");
     await setFormValue(window, ".planner-editor-grid select:not(.editor-content-type-field select)", "afternoon");

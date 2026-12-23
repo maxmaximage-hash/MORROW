@@ -2,6 +2,10 @@
 // ffmpeg -f lavfi -i color=c=0x1683c4:s=320x480:r=12:d=1.5 \
 //   -vf drawbox=x=40:y=80:w=110:h=110:color=yellow:t=fill \
 //   -c:v libx264 -pix_fmt yuv420p -movflags +faststart live-photo-synthetic-motion.mov
+// The quiet audio variant adds a synthetic AAC track for playback checks:
+// ffmpeg -i live-photo-synthetic-motion.mov -f lavfi -i sine=frequency=330:duration=1.5:sample_rate=44100 \
+//   -af volume=0.125,afade=t=in:d=0.05,afade=t=out:st=1.45:d=0.05 -c:v copy -c:a aac -b:a 32k \
+//   -map_metadata -1 -movflags +faststart live-photo-synthetic-audio.mov
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const sharp = require('sharp');
@@ -33,10 +37,10 @@ function zip(entries) {
   return Buffer.concat([...local, directory, end]);
 }
 
-async function createLivePhotoFixtures(directory) {
+async function createLivePhotoFixtures(directory, { audio = false } = {}) {
   await fs.mkdir(directory, { recursive: true });
   const poster = await sharp({ create: { width: 320, height: 480, channels: 3, background: '#1683c4' } }).jpeg({ quality: 95 }).toBuffer();
-  const motion = await fs.readFile(path.join(__dirname, '../fixtures/live-photo-synthetic-motion.mov'));
+  const motion = await fs.readFile(path.join(__dirname, audio ? '../fixtures/live-photo-synthetic-audio.mov' : '../fixtures/live-photo-synthetic-motion.mov'));
   const packageBytes = zip([['photo/PHOTO.JPG', poster], ['motion/PHOTO.MOV', motion]]);
   const fixtures = {
     livp: { path: path.join(directory, '合成动态照片.livp'), bytes: packageBytes },

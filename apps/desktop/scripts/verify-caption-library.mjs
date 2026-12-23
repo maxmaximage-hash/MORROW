@@ -86,6 +86,17 @@ async function writeProject(name, texts, extra = {}, rootDirectory = projects) {
 async function chooseLibrary(directory) {
   await fs.writeFile(path.join(dataRoot, ".morrow-settings.json"), JSON.stringify({ activeLibrary: directory }));
 }
+async function savePost(text, previous, status = 200) {
+  const id = "auto-collection";
+  const project = { projectId: id, projectName: id, profile: {}, posts: [{ id: "auto-post", text, images: [] }] };
+  const response = await fetch("http://127.0.0.1:4187/api/morrow/creation/save-project", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ project, filePath: previous?.filePath, expectedHash: previous?.saveGuard.expectedHash }),
+  });
+  const result = await response.json();
+  assert.equal(response.status, status, JSON.stringify(result));
+  return result;
+}
 async function reloadHost() {
   const host = await import(`../src/modules/creation-studio/host/creation-host.mjs?caption-test=${Date.now()}-${Math.random()}`);
   creation = host.createCreationApiMiddleware();
@@ -132,12 +143,24 @@ try {
   assert.equal((await request()).entries.length, 4);
   const entry = first.entries.find((item) => item.text === "同一句");
   await request(`/${entry.id}`, { method: "DELETE", body: { expectedUpdatedAt: entry.updatedAt, libraryId: first.libraryId } });
-  await writeProject("丙", ["新增项目不会自动导入"]);
+  await writeProject("丙", ["新增项目自动导入", " 新增项目自动导入 ", "同一句", ""]);
   await reloadHost();
+  const beforeRecovery = await fs.readFile(sidecar, "utf8");
+  await fs.writeFile(broken, "{invalid");
+  const stillUsable = await request();
+  assert.match(stillUsable.collectionError, /无法读取项目/);
+  assert.equal(stillUsable.entries.length, 3);
+  assert.equal(await fs.readFile(sidecar, "utf8"), beforeRecovery, "failed backfill must not rewrite an existing library");
+  await fs.unlink(broken);
   const afterRestart = await request();
   assert.equal(afterRestart.initializedAt, first.initializedAt);
-  assert.equal(afterRestart.entries.length, 3, "deleted seed remains deleted after restart; new projects are not automatically imported");
-  assert.ok(!afterRestart.entries.some((item) => item.text.includes("同一句") || item.text.includes("新增项目")));
+  assert.equal(afterRestart.entries.length, 4, "catch up missing captions from earlier clients when the Host restarts");
+  assert.ok(!afterRestart.entries.some((item) => item.text === "同一句"));
+  const recovered = afterRestart.entries.find((item) => item.text === "新增项目自动导入");
+  assert.equal(recovered.usageCount, 2);
+  assert.equal(recovered.categoryId, "");
+  assert.deepEqual(JSON.parse(await fs.readFile(sidecar, "utf8")).usageHistory, seededStore.usageHistory);
+  await request(`/${recovered.id}`, { method: "DELETE", body: { expectedUpdatedAt: recovered.updatedAt, libraryId: first.libraryId } });
 
   const oldStore = JSON.parse(await fs.readFile(sidecar, "utf8"));
   delete oldStore.categories;
@@ -356,6 +379,15 @@ try {
   assert.deepEqual(migrationReopened.entries.map((item) => item.usageCount), [4, 1, 0]);
   assert.deepEqual(JSON.parse(await fs.readFile(migrationSidecar, "utf8")).usageHistory, migratedStore.usageHistory, "reopening after later project changes must never repeat the baseline scan");
   assert.equal((await request(migrationUsagePath, { method: "POST", body: newEvent })).entry.usageCount, 4);
+  // Simulate a 5.47 client deleting an entry without recording a tombstone.
+  const legacy = JSON.parse(await fs.readFile(migrationSidecar, "utf8"));
+  legacy.entries = legacy.entries.filter((item) => item.id !== "history-fancy");
+  await fs.writeFile(migrationSidecar, JSON.stringify(legacy));
+  await writeProject("新增定制", ["需自动补录"], {}, migrationProjects);
+  await reloadHost();
+  const upgraded = await request();
+  assert.ok(upgraded.entries.some((item) => item.text === "需自动补录"));
+  assert.ok(!upgraded.entries.some((item) => item.text === before539.entries[1].text));
 
   await chooseLibrary(otherLibrary);
   assert.equal((await request()).entries.length, 0);
@@ -379,6 +411,33 @@ try {
   await fs.rm(lockPath, { recursive: true });
   await request("", { method: "POST", body: { text: "解除锁后可正常写入" } });
 
+  const partial = await savePost("尚未输入完成");
+  const complete = await savePost("  完整配文🍜\r\n𝑭𝒊𝒏  ", partial);
+  await savePost("保存失败不能收录", partial, 409);
+  await chooseLibrary(otherLibrary);
+  assert.ok(!(await request()).entries.some((item) => item.text.includes("完整配文")));
+  // No reads of the original Library API until the background write finishes.
+  const completeText = "完整配文🍜\n𝑭𝒊𝒏";
+  const deadline = Date.now() + 10000;
+  while (!JSON.parse(await fs.readFile(sidecar, "utf8")).entries.some((item) => item.text === completeText)) {
+    assert.ok(Date.now() < deadline, "Saved caption did not reach the Library in the background");
+    await new Promise((resolve) => setTimeout(resolve, 150));
+  }
+  await chooseLibrary(library);
+  const collected = (await request()).entries;
+  const fresh = collected.find((item) => item.text === completeText);
+  assert.ok(fresh && !fresh.categoryId);
+  assert.ok(!collected.some((item) => ["尚未输入完成", "保存失败不能收录"].includes(item.text)));
+  const repeated = await savePost(completeText, complete);
+  const concurrent = await Promise.all([request(), request()]);
+  for (const view of concurrent) assert.deepEqual(view.entries.filter((item) => item.text === completeText), [fresh]);
+  const autoEdited = await request(`/${fresh.id}`, { method: "PATCH", body: { expectedUpdatedAt: fresh.updatedAt, text: "改写的独立文案" } });
+  await savePost(completeText, repeated);
+  assert.ok(!(await request()).entries.some((item) => item.text === completeText));
+  await reloadHost();
+  assert.deepEqual((await request()).entries.filter((item) => item.id === fresh.id), [autoEdited.entry]);
+  assert.ok(!(await request()).entries.some((item) => item.text === completeText));
+
   // Old .morrow containers can share a legacy creation root; caption management
   // must nevertheless remain attached to each selected Library container.
   const legacyOne = path.join(dataRoot, "legacy-one.morrow");
@@ -399,7 +458,7 @@ try {
   await request("", { status: 423 });
   await request("", { method: "POST", body: { text: "无授权写入" }, status: 423 });
   for (const [file, original] of sourceSnapshots) assert.equal(await fs.readFile(file, "utf8"), original, "caption CRUD must never modify original project snapshots");
-  console.log("4187 caption library regression passed: bootstrap/Unicode, CRUD/categories, additive compatibility, usage defaults and durable idempotence, concurrent usage/text maintenance, unchanged text revision, invalid events, stale updates, Library isolation, corruption protection, bounded lock and license guard.");
+  console.log("4187 caption library regression passed: automatic collection, backfill, coalescing, deletion and edit protection, Unicode, CRUD/categories, migration, usage idempotence, concurrency, Library isolation, corruption protection, bounded lock and license guard.");
 } finally {
   if (server?.listening) await new Promise((resolve) => { server.close(resolve); server.closeAllConnections?.(); });
   if (previousRoot === undefined) delete process.env.MORROW_DATA_ROOT; else process.env.MORROW_DATA_ROOT = previousRoot;

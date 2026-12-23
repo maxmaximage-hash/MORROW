@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { importLivePhotoFile, isLivePhotoFile, isLivePhotoMedia, livePhotoMotionSource } from "../src/modules/shared/media/live-photo-client.mjs";
+import { importLivePhotoFile, isLivePhotoEnabled, isLivePhotoFile, isLivePhotoMedia, livePhotoMotionSource } from "../src/modules/shared/media/live-photo-client.mjs";
 import { creationAssetTransferReferences } from "../src/modules/shared/media/creation-asset-transfer.mjs";
 
 const hash = "a".repeat(64);
@@ -12,6 +12,13 @@ assert.equal(isLivePhotoFile({ name: "photo.LIVP" }), true);
 assert.equal(isLivePhotoFile({ name: "photo.libp", type: "application/zip" }), true);
 assert.equal(isLivePhotoFile({ name: "archive.zip" }), false);
 assert.equal(isLivePhotoMedia(image), true);
+assert.equal(isLivePhotoEnabled(image), true);
+assert.equal(isLivePhotoEnabled({ src: "static.jpg", livePhotoEnabled: true }), false);
+const still = { ...image, livePhotoEnabled: false };
+assert.equal(isLivePhotoMedia(still), true);
+assert.equal(isLivePhotoEnabled(still), false);
+assert.equal(livePhotoMotionSource(still), "");
+assert.equal(livePhotoMotionSource({ ...still, livePhotoEnabled: true }), image.livePhoto.video.src);
 assert.equal(livePhotoMotionSource(image), image.livePhoto.video.src);
 const [transferred] = creationAssetTransferReferences([image]);
 assert.equal(transferred.src, `morrow-library://sha256/${hash}`);

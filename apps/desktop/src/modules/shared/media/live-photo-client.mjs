@@ -11,8 +11,18 @@ export function isLivePhotoMedia(media) {
   return Boolean(media && typeof media === "object" && (media.mediaType === "live-photo" || media.livePhoto?.video));
 }
 
+// Older planner records can retain only the package name or original binding.
+export function isPublishLivePhoto(media) {
+  return isLivePhotoMedia(media) || isLivePhotoFile(media)
+    || /^\.(?:livp|libp)$/i.test(media?.original?.extension || "");
+}
+
+export function isLivePhotoEnabled(media) {
+  return isLivePhotoMedia(media) && media.livePhotoEnabled !== false;
+}
+
 export function livePhotoMotionSource(media) {
-  return isLivePhotoMedia(media) ? String(media.livePhoto?.video?.src || "") : "";
+  return isLivePhotoEnabled(media) ? String(media.livePhoto?.video?.src || "") : "";
 }
 
 export function readMediaFileDataUrl(file) {

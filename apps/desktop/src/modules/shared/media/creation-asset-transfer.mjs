@@ -31,6 +31,11 @@ export function creationAssetTransferReferences(images) {
         const { thumbSrc, ...source } = image;
         return { ...source, src, mediaType: "live-photo", livePhoto: { ...image.livePhoto, video } };
       }
+      if (image?.original && image.hash) {
+        // Preserve the exact original even if several files share one master.
+        const { id, name, hash, assetId, original } = image;
+        return { id, name, hash, assetId, original, src, mediaType: "image" };
+      }
       return src;
     })
     .filter(Boolean);

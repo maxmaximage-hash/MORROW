@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import http from "node:http";
-import os from "node:os";
+import { createHash } from "node:crypto";
+import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { createIsolatedLicenseService } from "./lib/isolated-license.mjs";
@@ -11,7 +12,9 @@ const require = createRequire(import.meta.url);
 const watermarkRuntimeRequire = createRequire(require.resolve("@gravity/watermark-editor"));
 const sharp = watermarkRuntimeRequire("sharp");
 
-const sandbox = await fs.mkdtemp(path.join(os.tmpdir(), "morrow-editor-persistence-"));
+const qaRoot = fileURLToPath(new URL("../../../data/qa/", import.meta.url));
+await fs.mkdir(qaRoot, { recursive: true });
+const sandbox = await fs.mkdtemp(path.join(qaRoot, "morrow-editor-persistence-"));
 process.env.MORROW_DATA_ROOT = path.join(sandbox, "data");
 process.env.MORROW_MAX_JSON_REQUEST_BYTES = String(2 * 1024 * 1024);
 const licenseService = await createIsolatedLicenseService(path.join(sandbox, "license"));
@@ -39,6 +42,23 @@ async function largeImageFixture(seed) {
   return `data:image/png;base64,${buffer.toString("base64")}`;
 }
 
+async function assertOriginal(image, source, directory) {
+  assert.equal(image.mediaType, "image");
+  assert.ok(image.id);
+  assert.match(image.hash, /^[a-f0-9]{64}$/);
+  assert.equal(image.src, `/api/morrow/media/${image.hash}.jpg`);
+  assert.equal(image.thumbSrc, `/api/morrow/thumbnail/${image.hash}.jpg`);
+  const bytes = Buffer.from(source.split(",")[1], "base64");
+  const digest = createHash("sha256").update(bytes).digest("hex");
+  const extension = source.startsWith("data:image/png;") ? ".png" : ".jpg";
+  assert.equal(image.original.extension, extension);
+  assert.equal(image.original.sha256, digest);
+  assert.equal(image.original.bytes, bytes.length);
+  assert.equal(image.original.ref, `assets/originals/${digest.slice(0, 2)}/${digest}${extension}`);
+  const archived = await fs.readFile(path.join(directory, image.original.ref));
+  assert(archived.equals(bytes), "the archived original must exactly match all input bytes");
+}
+
 async function startHost(phase) {
   const { createMorrowApiMiddleware } = await import(`../src/host/morrow-host.mjs?editor-persistence=${phase}-${Date.now()}`);
   const middleware = createMorrowApiMiddleware({ licenseService });
@@ -53,7 +73,7 @@ async function startHost(phase) {
   });
   await new Promise((resolve, reject) => {
     server.once("error", reject);
-    server.listen(0, "127.0.0.1", resolve);
+    server.listen(4187, "127.0.0.1", resolve);
   });
   const address = server.address();
   return {
@@ -111,18 +131,16 @@ try {
   assert.equal(unchangedAfterRejection.revision, created.revision, "an oversized upload must never commit a revision");
   assert.equal(unchangedAfterRejection.state.planner.posts.length, 0, "an oversized upload must not persist its inline draft");
 
-  const importedLargeMedia = [];
   for (const source of oversizedMedia) {
     const imported = await request(firstHost, "moments-media-import", { method: "POST", body: { media: [source] } });
-    importedLargeMedia.push(imported.media[0]);
+    await assertOriginal(imported.media[0], source, created.directory);
   }
-  assert(importedLargeMedia.every((source) => String(source).startsWith("/api/morrow/media/")), "pre-imported external media must become stable Library references");
 
   const encodedImages = await Promise.all(Array.from({ length: 9 }, (_, index) => imageFixture(index)));
   const importedImages = await request(firstHost, "moments-media-import", { method: "POST", body: { media: encodedImages } });
   const images = importedImages.media;
   assert.equal(images.length, 9, "all nine external images must be imported before planner state changes");
-  assert(images.every((source) => String(source).startsWith("/api/morrow/media/")), "planner media must never retain data URLs after import");
+  for (const [index, image] of images.entries()) await assertOriginal(image, encodedImages[index], created.directory);
   const savedOrder = [8, 2, 6, 0, 5, 1, 7, 3, 4].map((index) => images[index]);
   const publishedImages = images.slice(0, 2);
   const publishedMediaId = stableMediaIdentity(publishedImages[0], 0, "published-metadata-asset");
@@ -209,10 +227,8 @@ try {
   });
   assert.equal(firstSave.revision, 1, "explicit editor save must return a committed revision");
 
-  // Legacy Libraries may still carry inline images inside publication
-  // snapshots even when posts/assets were already normalized. A normal save
-  // omits the baseline payload and must migrate those snapshots to stable
-  // Library media references in the same transaction.
+  // Ordinary saves archive active inline media while preserving historical
+  // publication events, including any inline snapshot bytes, verbatim.
   const legacySnapshotState = structuredClone(firstSave.state);
   legacySnapshotState.planner.publishEvents = [{
     id: "legacy-publish-event",
@@ -228,12 +244,18 @@ try {
       publishedAt: "2026-08-27T15:00:00.000+08:00",
     },
   }];
-  const migratedSave = await request(firstHost, "library-save", {
+  legacySnapshotState.planner.assets.push({
+    id: "legacy-active-image",
+    contentType: "share",
+    images: [legacySnapshotState.planner.publishEvents[0].snapshot.images[0]],
+  });
+  const historySave = await request(firstHost, "library-save", {
     method: "POST",
     body: { sessionId: created.sessionId, expectedRevision: firstSave.revision, state: legacySnapshotState },
   });
-  const migratedSnapshotImage = migratedSave.state.planner.publishEvents[0]?.snapshot?.images?.[0];
-  assert.match(String(migratedSnapshotImage || ""), /^\/api\/morrow\/media\//, "legacy publish snapshot data URL must migrate to a Library media reference");
+  assert.deepEqual(historySave.state.planner.publishEvents, legacySnapshotState.planner.publishEvents, "ordinary saves must preserve historical inline image bytes");
+  const activeImage = historySave.state.planner.assets.find((asset) => asset.id === "legacy-active-image").images[0];
+  await assertOriginal(activeImage, legacySnapshotState.planner.publishEvents[0].snapshot.images[0], created.directory);
   await firstHost.close();
   firstHost = null;
 
@@ -249,9 +271,10 @@ try {
   assert.deepEqual(published.mediaAnnotations, publishedAnnotations, "published canonical asset annotations must survive Host normalization and restart");
   assert.deepEqual(publishedRecord.scheduleSnapshot.mediaAnnotations, publishedAnnotations, "published snapshot annotations must survive Host normalization and restart");
   assert.equal(nineImage.images.length, 9, "all nine images must survive a Host restart");
-  assert.equal(new Set(nineImage.images).size, 9, "nine persisted assets must remain distinct");
+  assert.equal(new Set(nineImage.images.map((image) => image.original.sha256)).size, 9, "nine persisted assets must remain distinct");
+  assert.deepEqual(nineImage.images, savedOrder, "all original bindings and annotation IDs must survive reordering and restart");
   assert.deepEqual(nineImage.tags, ["九图", "重启验收"], "new content tags must survive a Host restart");
-  for (const imageRef of nineImage.images) {
+  for (const { src: imageRef } of nineImage.images) {
     const media = await fetch(`${restartedHost.baseUrl}${imageRef}`);
     assert.equal(media.status, 200, `persisted image must remain readable: ${imageRef}`);
     assert((await media.arrayBuffer()).byteLength > 0, `persisted image must not be empty: ${imageRef}`);

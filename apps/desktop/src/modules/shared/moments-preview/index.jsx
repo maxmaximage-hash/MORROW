@@ -1,4 +1,4 @@
-import { MOMENTS_IMAGE_ACCEPT, isLivePhotoMedia, livePhotoMotionSource } from "../media/live-photo-client.mjs";
+import { MOMENTS_IMAGE_ACCEPT, isLivePhotoEnabled, isLivePhotoMedia, livePhotoMotionSource } from "../media/live-photo-client.mjs";
 import { forwardRef, memo, useEffect, useRef, useState } from "react";
 import "./phone-top.css";
 import "./styles.css";
@@ -27,6 +27,7 @@ function LivePhotoLightboxMedia({ image, src, frameStyle, editing, onContextMenu
   const videoRef = useRef(null);
   const hoveringRef = useRef(false);
   const [playing, setPlaying] = useState(false);
+  const [needsGesture, setNeedsGesture] = useState(false);
   const [failed, setFailed] = useState(false);
   const motionSrc = livePhotoMotionSource(image);
   const recipe = image?.annotation;
@@ -48,7 +49,10 @@ function LivePhotoLightboxMedia({ image, src, frameStyle, editing, onContextMenu
       await videoRef.current.play();
       if (!hoveringRef.current) stop();
     } catch (error) {
-      if (hoveringRef.current && error?.name !== "AbortError") setFailed(true);
+      if (!hoveringRef.current || error?.name === "AbortError") return;
+      // A browser may require an explicit click before it allows audio.
+      if (error?.name === "NotAllowedError") setNeedsGesture(true);
+      else setFailed(true);
     }
   };
   useEffect(() => {
@@ -58,27 +62,37 @@ function LivePhotoLightboxMedia({ image, src, frameStyle, editing, onContextMenu
     const video = videoRef.current;
     const onVisibility = () => { if (document.hidden) stop(); };
     document.addEventListener("visibilitychange", onVisibility);
-    return () => { hoveringRef.current = false; video?.pause(); document.removeEventListener("visibilitychange", onVisibility); };
+    window.addEventListener("blur", stop);
+    return () => {
+      hoveringRef.current = false;
+      video?.pause();
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("blur", stop);
+    };
   }, []);
+  const hint = hasEdits ? "LIVE · 已添加标注，显示静态预览"
+    : failed || !motionSrc ? "LIVE · 动态预览暂不可用"
+    : needsGesture ? "LIVE · 点击播放原声"
+    : playing ? "LIVE" : "LIVE · 悬停播放";
   return <div className={`image-preview-live-photo${playing ? " is-playing" : ""}`} style={frameStyle}
     tabIndex={canPlay ? 0 : undefined} role="img" aria-label="Live Photo 大图预览"
     onMouseEnter={start} onMouseLeave={stop} onFocus={start} onBlur={stop}
-    onContextMenu={onContextMenu} onClick={(event) => event.stopPropagation()}>
+    onContextMenu={onContextMenu} onClick={(event) => { event.stopPropagation(); if (needsGesture) start(); }}>
     <PrivacyPreviewImage image={image} src={src} alt="大图预览" fit="contain" style={{ width: "100%", height: "100%" }} />
-    {motionSrc && !hasEdits && <video ref={videoRef} data-live-photo-motion="true" src={motionSrc} muted loop playsInline preload="metadata" aria-hidden="true"
-      onPlaying={() => { if (hoveringRef.current && canPlay) setPlaying(true); else stop(); }}
+    {motionSrc && !hasEdits && <video ref={videoRef} data-live-photo-motion="true" src={motionSrc} loop playsInline preload="metadata" aria-hidden="true"
+      onPlaying={() => { if (hoveringRef.current && canPlay) { setNeedsGesture(false); setPlaying(true); } else stop(); }}
       onError={() => { stop(); setFailed(true); }} />}
-    <span className="image-preview-live-hint" role="status">{hasEdits ? "LIVE · 已添加标注，显示静态预览" : failed || !motionSrc ? "LIVE · 动态预览暂不可用" : playing ? "LIVE" : "LIVE · 悬停播放"}</span>
+    {isLivePhotoEnabled(image) && <span className="image-preview-live-hint" role="status">{hint}</span>}
   </div>;
 }
 
-export function ImageLightbox({ images = [], index = 0, onClose, onIndexChange, editable = false, onAnnotationChange, onContextMenu }) {
+export function ImageLightbox({ images = [], index = 0, onClose, onIndexChange, editable = false, onAnnotationChange, onContextMenu, onLivePhotoChange }) {
   const [editing, setEditing] = useState(false);
   const [localItems, setLocalItems] = useState(() => images.filter(Boolean));
   const [naturalSize, setNaturalSize] = useState(null);
   const [viewportTick, setViewportTick] = useState(0);
   useEffect(() => setLocalItems(images.filter(Boolean)), [images]);
-  const items = localItems;
+  const items = editable ? localItems : images;
   const currentIndex = Math.max(0, Math.min(items.length - 1, index));
   const current = items[currentIndex];
   const currentSrc = typeof current === "string" ? current : current?.src || current?.url || "";
@@ -120,6 +134,7 @@ export function ImageLightbox({ images = [], index = 0, onClose, onIndexChange, 
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [currentIndex, items.length, onClose, editing]);
   if (!currentSrc) return null;
+  const liveEnabled = isLivePhotoEnabled(current);
   const currentRecipe = current?.annotation;
   const updateAnnotation = (recipe) => {
     setLocalItems((previous) => previous.map((item, itemIndex) => (
@@ -135,12 +150,20 @@ export function ImageLightbox({ images = [], index = 0, onClose, onIndexChange, 
     : undefined;
   void viewportTick;
   return <div className="image-preview-overlay" role="dialog" aria-modal="true" aria-label="大图预览" onClick={onClose}>
+    {onLivePhotoChange && isLivePhotoMedia(current) && !editing && <button
+      className="image-preview-live-switch" type="button" role="switch" aria-checked={liveEnabled}
+      aria-label="此照片的 Live 预览和交付" data-live-photo-toggle data-morrow-export-exclude
+      title={liveEnabled ? "关闭 Live，仅交付这张照片的静态 JPG" : "开启 Live，恢复动态预览和原包交付"}
+      onClick={(event) => { event.stopPropagation(); onLivePhotoChange(currentIndex, !liveEnabled); }}>
+      <strong>LIVE</strong><span className="live-switch-track" aria-hidden="true" />
+      <span className="live-switch-output">{liveEnabled ? "交付 Live 原包" : "交付静态 JPG"}</span>
+    </button>}
     <button type="button" className="image-preview-close" aria-label="关闭大图预览" onClick={onClose}><X size={22} /></button>
     {items.length > 1 && <button type="button" className="image-preview-nav is-previous" aria-label="上一张" disabled={currentIndex === 0} onClick={(event) => { event.stopPropagation(); previous(); }}><CaretLeft size={34} /></button>}
     {currentIsVideo
       ? <video src={currentSrc} controls autoPlay playsInline onContextMenu={imageContextMenu} onClick={(event) => event.stopPropagation()} />
       : isLivePhotoMedia(current)
-        ? <LivePhotoLightboxMedia key={`${currentIndex}-${currentSrc}`} image={current} src={currentSrc} frameStyle={frameStyle} editing={editing} onContextMenu={imageContextMenu} />
+        ? <LivePhotoLightboxMedia key={`${currentIndex}-${currentSrc}-${liveEnabled}`} image={current} src={currentSrc} frameStyle={frameStyle} editing={editing} onContextMenu={imageContextMenu} />
       : currentRecipe
         ? <div className="image-preview-annotated-frame" style={frameStyle} onContextMenu={imageContextMenu} onClick={(event) => event.stopPropagation()}><PrivacyPreviewImage image={current} src={currentSrc} alt="大图预览" fit="contain" style={{ width: "100%", height: "100%" }} /></div>
         : <img className="image-preview-lightbox-image" src={currentSrc} alt="大图预览" decoding="async" onContextMenu={imageContextMenu} onClick={(event) => event.stopPropagation()} />}

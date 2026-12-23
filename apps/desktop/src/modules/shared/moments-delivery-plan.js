@@ -1,13 +1,24 @@
 import { buildMomentsExportItems } from "./moments-export-order.js";
+import { normalizeMomentsFancyTextSource } from "./moments-fancy-text.js";
 
 // The first five folders are a fixed hand-off template. Profile pictures
 // belong in the fourth folder, the fifth folder is reserved for customer
 // supplied person originals, and post groups start at folder six.
 export const MOMENTS_DELIVERY_FOLDERS = ["1-发布排版", "2-人像精修汇总", "3-环境图汇总", "4-头像背景图", "5-人物原图"];
 
+export function deliverLivePhotoAsJpeg(image, extension = image?.original?.extension) {
+  return image?.livePhotoEnabled === false && /^\.(livp|libp)$/i.test(extension || "");
+}
+
+function groupDeliveryDetail(images) {
+  const stills = images.filter(({ image }) => deliverLivePhotoAsJpeg(image)).length;
+  return stills ? `${images.length} 张照片（含 ${stills} 张静态 JPG）+ 对应预览图` : `${images.length} 张原图 + 对应预览图`;
+}
+
 export function momentsDeliveryFolderOptions(plan = {}) {
+  const summary = plan.captionSummary ? ` + ${plan.captionSummary.name}（${plan.captionSummary.count} 条）` : "";
   return [
-    { folder: MOMENTS_DELIVERY_FOLDERS[0], kind: "previews", title: "发布排版", detail: `${Array.isArray(plan.previews) ? plan.previews.length : 0} 张预览图 + 主页长图` },
+    { folder: MOMENTS_DELIVERY_FOLDERS[0], kind: "previews", title: "发布排版", detail: `${Array.isArray(plan.previews) ? plan.previews.length : 0} 张预览图 + 主页长图${summary}` },
     { folder: MOMENTS_DELIVERY_FOLDERS[1], kind: "placeholder", title: "人像精修汇总", detail: "空文件夹模板" },
     { folder: MOMENTS_DELIVERY_FOLDERS[2], kind: "placeholder", title: "环境图汇总", detail: "空文件夹模板" },
     { folder: MOMENTS_DELIVERY_FOLDERS[3], kind: "profile", title: "头像背景图", detail: `${Array.isArray(plan.profileAssets) ? plan.profileAssets.length : 0} 张原图` },
@@ -17,7 +28,7 @@ export function momentsDeliveryFolderOptions(plan = {}) {
       kind: "group",
       groupIndex: group.index,
       title: group.name,
-      detail: `${group.images.length} 张原图 + 对应预览图`,
+      detail: `${groupDeliveryDetail(group.images)} + ${group.caption.name}`,
     })) : []),
   ];
 }
@@ -74,7 +85,65 @@ function exportFilePart(value, fallback) {
     .slice(0, 50);
 }
 
-export function buildMomentsDeliveryPlan(project = {}) {
+// Conservative local budget, including extension and any disambiguating suffix.
+export const BAIDU_DELIVERY_NAME_BYTES = 180;
+const utf8 = new TextEncoder();
+function fitFilePart(value, maxBytes) {
+  let result = "";
+  for (const character of value) {
+    maxBytes -= utf8.encode(character).length;
+    if (maxBytes < 0) break;
+    result += character;
+  }
+  return result.trimEnd();
+}
+
+export function baiduDeliveryFilePart(value, fallback, maxBytes = 150) {
+  const plain = normalizeMomentsFancyTextSource(String(value ?? "")
+    .replace(/[0-9#*]\uFE0F?\u20E3|\p{Extended_Pictographic}\uFE0F/gu, " "))
+    .replace(/[\p{Cf}\uFE00-\uFE0F]/gu, "")
+    .replace(/[^a-zA-Z0-9\u3400-\u4DBF\u4E00-\u9FFF_-]+/gu, " ")
+    .trim();
+  return fitFilePart(plain || fallback, maxBytes);
+}
+
+function compatiblePreviewName(item, groupName, used) {
+  const prefix = `${item.mainIndex}-${groupName}-${item.subIndex ? `${item.subIndex}-` : ""}`;
+  const text = String(item.post.text ?? "");
+  const fallback = text.trim() ? "发布排版" : item.subIndex ? "单图排版无配文" : "无配文";
+  const copy = baiduDeliveryFilePart(text, fallback, BAIDU_DELIVERY_NAME_BYTES);
+  for (let index = 1; ; index += 1) {
+    const ending = index === 1 ? ".jpg" : `-${String(index).padStart(2, "0")}.jpg`;
+    const name = fitFilePart(prefix + copy, BAIDU_DELIVERY_NAME_BYTES - utf8.encode(ending).length) + ending;
+    const key = name.normalize("NFC").toLowerCase();
+    if (used.has(key)) continue;
+    used.add(key);
+    return name;
+  }
+}
+
+function captionText(post) {
+  const text = String(post.text ?? "");
+  return text.trim() ? text : "（无配文）";
+}
+
+function buildGroupCaption(captions) {
+  // A single caption can be copied directly. Only a series needs labels.
+  const text = captions.length === 1 ? captions[0]
+    : captions.map((caption, index) => `第${index + 1}条\n${caption}`).join("\n\n");
+  return { name: "文案.txt", count: captions.length, text };
+}
+
+function buildCaptionSummary(items) {
+  const entries = items.map(({ post, mainIndex, subIndex }, index) => {
+    const group = `第${chineseGroupNumber(mainIndex)}组${subIndex ? ` · 第${subIndex}条` : ""}`;
+    return `${String(index + 1).padStart(2, "0")}｜${group}\n${captionText(post)}`;
+  });
+  return { name: "文案汇总.txt", count: entries.length, text: entries.join("\n\n") + "\n" };
+}
+
+export function buildMomentsDeliveryPlan(project = {}, options = {}) {
+  const baiduCompatible = options.baiduCompatible === true;
   const items = buildMomentsExportItems(project.posts || []).sort((left, right) => left.mainIndex - right.mainIndex || (left.subIndex || 0) - (right.subIndex || 0));
   const groups = [];
   const previews = [];
@@ -83,11 +152,16 @@ export function buildMomentsDeliveryPlan(project = {}) {
     const name = `第${chineseGroupNumber(item.mainIndex)}组`;
     let group = groups.find((entry) => entry.index === item.mainIndex);
     if (!group) {
-      group = { index: item.mainIndex, name, directory: `${item.mainIndex + 5}-${name}`, images: [] };
+      group = { index: item.mainIndex, name, directory: `${item.mainIndex + 5}-${name}`, images: [], captions: [] };
       groups.push(group);
     }
+    group.captions.push(captionText(item.post));
     for (const [imageIndex, image] of (item.post.images || []).entries()) {
       group.images.push({ image, postId: item.post.id, imageIndex, sequence: group.images.length + 1 });
+    }
+    if (baiduCompatible) {
+      previews.push({ ...item, name: compatiblePreviewName(item, name, usedPreviewNames) });
+      continue;
     }
     const copyName = item.subIndex ? `${item.subIndex}-单图排版无配文` : exportFilePart(item.post.text, "无配文");
     const baseName = `${item.mainIndex}-${name}-${copyName}`;
@@ -103,5 +177,9 @@ export function buildMomentsDeliveryPlan(project = {}) {
     const asset = profileAssetReference(project.profile, key);
     return asset ? { key, name, asset, profileAsset: true } : null;
   }).filter(Boolean);
-  return { groups, profileAssets, previews, timelineName: "0-朋友圈主页完整长图.jpg" };
+  return {
+    groups: groups.map(({ captions, ...group }) => ({ ...group, caption: buildGroupCaption(captions) })),
+    profileAssets, previews, timelineName: "0-朋友圈主页完整长图.jpg",
+    baiduCompatible, captionSummary: baiduCompatible ? buildCaptionSummary(items) : null,
+  };
 }

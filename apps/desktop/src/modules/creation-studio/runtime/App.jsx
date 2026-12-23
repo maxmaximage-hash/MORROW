@@ -1,9 +1,9 @@
-import { MOMENTS_IMAGE_ACCEPT, isLivePhotoFile, importLivePhotoFile } from "../../shared/media/live-photo-client.mjs";
+import { MOMENTS_IMAGE_ACCEPT, isLivePhotoFile, isLivePhotoMedia, importLivePhotoFile } from "../../shared/media/live-photo-client.mjs";
 import { MomentsContentEditor, useMomentsMediaSensors } from "../../shared/moments-workspace/editor.jsx";
 import { addCaption } from "../../shared/caption-library/client.js";
 import { useMomentsImageViewer } from "../../shared/moments-workspace/viewer.jsx";
 import { OriginalStatusProvider, OriginalStatusToggle, OriginalImageMarker, OriginalMissingCount } from "../../shared/moments-workspace/original-status.jsx";
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { DndContext, PointerSensor, closestCenter, useSensor, useSensors } from "@dnd-kit/core";
 import { SortableContext, rectSortingStrategy, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
@@ -15,6 +15,7 @@ import {
   isMomentsImageFile,
   MomentsDateField,
   MomentsSelectField,
+  readMomentsMediaFiles,
   reorderMomentsImages,
   replaceMomentsImage,
   validateMomentsContent,
@@ -38,7 +39,8 @@ import { mediaAnnotationFor, patchMediaAnnotationMap, stableMediaIdentity } from
 import { moveMomentPost, reflowMomentsDatesAfter, reflowMomentsDatesFromSequence, sortMomentsPosts, upsertMomentPost } from "../../shared/moments-order.js";
 import { buildMomentsExportItems } from "../../shared/moments-export-order.js";
 import { findMomentsDuplicates } from "../../shared/moments-duplicates.mjs";
-import { buildMomentsDeliveryPlan, momentsDeliveryFolderOptions } from "../../shared/moments-delivery-plan.js";
+import DeliveryCopyDialog, { deliveryErrorMessage } from "./DeliveryCopy.jsx";
+import { buildMomentsDeliveryPlan } from "../../shared/moments-delivery-plan.js";
 import { normalizeLikeIds, resolveUniqueLikedPeople, uniquePeopleByAvatar } from "../../shared/social-interactions/likes.js";
 import { ChatNewRecordDialog, ChatStudio, createDefaultChat, normalizeChat } from "./modules/simulator/chat/index.jsx";
 import { createSimulatorPeopleLibraryAdapter } from "./apps/simulator/people-library-adapter";
@@ -51,7 +53,6 @@ import {
   DotsThree,
   DownloadSimple,
   FolderOpen,
-  GearSix,
   ImageSquare,
   Moon,
   Plus,
@@ -324,14 +325,14 @@ function createCanvasThumbnail(src, maxEdge = 360) {
   });
 }
 
-async function readImages(fileList, { preferLibraryImport = true } = {}) {
+async function readImages(fileList) {
   const files = [...fileList];
   const filePaths = files.map((file) => String(window.desktop?.getFilePath?.(file) || file?.path || "").trim());
   // Electron exposes the dropped file's source path. Import it directly in
   // the Host so the editor state only receives stable Library references;
   // reading large originals into renderer Data URLs made a 14-post project
   // stall while React cloned and re-rendered the whole draft.
-  if (preferLibraryImport && files.length && filePaths.every(Boolean)) {
+  if (files.length && filePaths.every(Boolean)) {
     try {
       const result = await previewBridgeRequest("import-project-images", {
         method: "POST",
@@ -356,18 +357,14 @@ async function readImages(fileList, { preferLibraryImport = true } = {}) {
       continue;
     }
     const dataUrl = await readOriginal(file);
-    if (preferLibraryImport) {
-      // Upload the original File bytes one at a time. Never mistake a generated
-      // display thumbnail for the source file when a native path is unavailable.
-      const result = await previewBridgeRequest("import-project-image-data", {
-        method: "POST",
-        body: JSON.stringify({ files: [{ name: file.name, dataUrl }] }),
-      });
-      if (!result?.images?.[0]?.src) throw new Error(`原图导入失败：${file.name}`);
-      images.push(result.images[0]);
-    } else {
-      images.push({ id: crypto.randomUUID(), src: dataUrl, thumbSrc: await createImageThumbnail(dataUrl), thumbVersion: IMAGE_THUMBNAIL_VERSION, name: file.name });
-    }
+    // Upload the original File bytes one at a time. Never mistake a generated
+    // display thumbnail for the source file when a native path is unavailable.
+    const result = await previewBridgeRequest("import-project-image-data", {
+      method: "POST",
+      body: JSON.stringify({ files: [{ name: file.name, dataUrl }] }),
+    });
+    if (!result?.images?.[0]?.src) throw new Error(`原图导入失败：${file.name}`);
+    images.push(result.images[0]);
   }
   return images;
 }
@@ -435,53 +432,21 @@ function deliveryIssueKey(issue, index = 0) {
   return `${issue.postId || issue.groupIndex}:${issue.imageId || issue.imageIndex || index}`;
 }
 
-function DeliveryResultDialog({ result, onClose, onReveal, onRetry, onRelink, relinking }) {
-  const succeeded = result.status === "success";
+function DeliveryErrorDialog({ result, onClose, onRetry, onRelink, relinking }) {
   useEffect(() => {
     const onKeyDown = (event) => { if (event.key === "Escape" && !relinking) onClose(); };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [onClose, relinking]);
-  return <div className="delivery-result-overlay" data-morrow-export-exclude onClick={() => { if (!relinking) onClose(); }}>
-    <section className="delivery-result-dialog" role="dialog" aria-modal="true" aria-labelledby="delivery-result-title" data-testid="delivery-result" data-status={result.status} onClick={(event) => event.stopPropagation()}>
-      <header><div><strong id="delivery-result-title">{succeeded ? "交付输出完成" : "交付输出未完成"}</strong><span>{succeeded ? `${result.groupCount} 组 · ${result.imageCount} 张原图 · ${result.previewCount} 张排版图` : "请处理以下问题后重新输出"}</span></div><button type="button" aria-label="关闭交付输出结果" disabled={Boolean(relinking)} onClick={onClose}><X size={22} /></button></header>
-      {succeeded ? <><p>原图已逐张校验，文件内容与来源一致，未进行压缩。</p><div className="delivery-output-path">{result.directory}</div></> : <>
-        <p role="alert">{result.message || "原图校验未通过，尚未生成交付文件夹。"}</p>
-        {result.issues?.length > 0 && <><p className="delivery-help">请为缺失的照片关联原图；组别和照片位置保持不变。</p><ul className="delivery-issue-list">{result.issues.map((issue, index) => <li key={deliveryIssueKey(issue, index)}>
-          <div><strong>{issue.groupName || `第 ${issue.groupIndex || "?"} 组`} · 第 {issue.sequence || Number(issue.imageIndex || 0) + 1} 张</strong><span>{issue.name || "未命名图片"}</span><small>{issue.resolved ? "已关联原图，将在重新输出时校验" : issue.message}</small></div>
-          {issue.postId && <button type="button" data-testid="delivery-relink" disabled={Boolean(relinking)} onClick={() => onRelink(issue, index)}>{relinking === deliveryIssueKey(issue, index) ? "正在关联…" : issue.resolved ? "重新选择" : "关联原图"}</button>}
-        </li>)}</ul></>}
-      </>}
-      <footer><button type="button" disabled={Boolean(relinking)} onClick={onClose}>关闭</button>{succeeded ? <button type="button" className="primary" onClick={onReveal}><FolderOpen size={17} />在访达中打开</button> : <button type="button" className="primary" data-testid="delivery-retry" disabled={Boolean(relinking)} onClick={onRetry}>重新交付输出</button>}</footer>
-    </section>
-  </div>;
-}
-
-function DeliveryTemplateDialog({ plan, selectedFolders, onChange, onClose, onConfirm }) {
-  const options = momentsDeliveryFolderOptions(plan);
-  const selected = new Set(selectedFolders);
-  const allSelected = options.length > 0 && options.every((option) => selected.has(option.folder));
-  useEffect(() => {
-    const onKeyDown = (event) => { if (event.key === "Escape") onClose(); };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
-  const toggle = (folder) => {
-    const next = new Set(selected);
-    if (next.has(folder)) next.delete(folder);
-    else next.add(folder);
-    onChange(options.map((option) => option.folder).filter((value) => next.has(value)));
-  };
-  const toggleAll = () => onChange(allSelected ? [] : options.map((option) => option.folder));
-  return <div className="delivery-template-overlay" data-morrow-export-exclude onClick={onClose}>
-    <section className="delivery-template-dialog" role="dialog" aria-modal="true" aria-labelledby="delivery-template-title" data-testid="delivery-options" onClick={(event) => event.stopPropagation()}>
-      <header><div><strong id="delivery-template-title">选择交付模板文件夹</strong><span>勾选需要导出的内容，默认全部勾选</span></div><button type="button" aria-label="关闭交付模板选择" onClick={onClose}><X size={22} /></button></header>
-      <div className="delivery-template-toolbar"><label><input type="checkbox" checked={allSelected} onChange={toggleAll} />全选</label><span>未勾选的文件夹不会创建</span></div>
-      <div className="delivery-template-options">{options.map((option) => <label className={`delivery-template-option ${selected.has(option.folder) ? "is-selected" : ""}`} key={option.folder} data-testid="delivery-option">
-        <input type="checkbox" checked={selected.has(option.folder)} onChange={() => toggle(option.folder)} />
-        <span><strong>{option.folder}</strong><small>{option.title} · {option.detail}</small></span>
-      </label>)}</div>
-      <footer><button type="button" data-testid="delivery-options-cancel" onClick={onClose}>取消</button><button type="button" className="primary" data-testid="delivery-options-confirm" disabled={!selectedFolders.length} onClick={onConfirm}>选择保存位置并开始</button></footer>
+  return <div className="delivery-result-overlay" data-morrow-export-exclude>
+    <section className="delivery-result-dialog" role="dialog" aria-modal="true" aria-labelledby="delivery-result-title" data-testid="delivery-result" data-status="error">
+      <header><strong id="delivery-result-title">交付未完成</strong><button type="button" aria-label="关闭交付输出结果" disabled={Boolean(relinking)} onClick={onClose}><X size={20} /></button></header>
+      <p role="alert">{result.message}</p>
+      {result.issues?.length > 0 && <ul className="delivery-issue-list">{result.issues.map((issue, index) => <li key={deliveryIssueKey(issue, index)}>
+        <div><strong>{issue.groupName || `第 ${issue.groupIndex || "?"} 组`} · 第 {issue.sequence || Number(issue.imageIndex || 0) + 1} 张</strong><span>{issue.name || "未命名图片"}</span><small>{issue.resolved ? "已关联原图" : issue.message}</small></div>
+        {issue.postId && <button type="button" data-testid="delivery-relink" disabled={Boolean(relinking)} onClick={() => onRelink(issue, index)}>{relinking === deliveryIssueKey(issue, index) ? "正在关联…" : issue.resolved ? "重新选择" : "关联原图"}</button>}
+      </li>)}</ul>}
+      <footer><button type="button" className="primary" data-testid="delivery-retry" disabled={Boolean(relinking)} onClick={onRetry}>重试</button></footer>
     </section>
   </div>;
 }
@@ -517,12 +482,18 @@ const TimelinePreview = memo(function TimelinePreview({ profile, posts, theme, e
   return <MomentsTimelinePreview profile={profile} posts={posts} theme={theme} exportRef={exportRef} onOpenPost={onOpenPost} onPostContextMenu={onPostContextMenu} selectedId={selectedId} getImageSrc={(image) => displayImageSrc(image, true)} getImageFallbackSrc={(image) => image?.src || displayImageSrc(image, true)} variant={simulatorAppManifest.adapters.preview} />;
 }, (previous, next) => previous.profile === next.profile && previous.posts === next.posts && previous.theme === next.theme && previous.selectedId === next.selectedId && previous.onPostContextMenu === next.onPostContextMenu);
 
-const SortablePost = memo(function SortablePost({ post, sequenceNumber, active, onEdit, onSocial, onDelete }) {
+const SortablePost = memo(function SortablePost({ post, sequenceNumber, active, onEdit, onSocial, onDelete, onPostContextMenu }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: post.id });
   const images = Array.isArray(post.images) ? post.images : [];
   const previewCount = Math.min(images.length, 4);
   return (
-    <div ref={setNodeRef} className={`post-row ${active ? "active" : ""} ${isDragging ? "is-dragging" : ""}`} style={{ transform: CSS.Transform.toString(transform), transition }}>
+    <div
+      ref={setNodeRef}
+      className={`post-row ${active ? "active" : ""} ${isDragging ? "is-dragging" : ""}`}
+      data-published-post-id={post.id}
+      style={{ transform: CSS.Transform.toString(transform), transition }}
+      onContextMenu={(event) => onPostContextMenu(event, post)}
+    >
       <span className="post-sequence-number" aria-label={`第${sequenceNumber}条`}>{sequenceNumber}</span>
       <button className="post-drag" {...attributes} {...listeners} aria-label="拖动调整顺序"><DotsSixVertical size={18} /></button>
       <div className={`post-mini-grid post-mini-grid-${previewCount || "empty"}`} data-preview-count={previewCount} aria-label={`${images.length}张图片预览`}>{images.slice(0, 4).map((image) => <span className="original-mini-image" key={image.id}><img src={displayImageSrc(image, true)} alt="" loading="lazy" decoding="async" /><OriginalImageMarker image={image} /></span>)}</div>
@@ -534,7 +505,7 @@ const SortablePost = memo(function SortablePost({ post, sequenceNumber, active, 
       <button className="icon-button danger" onClick={() => onDelete(post.id)} aria-label="删除朋友圈"><Trash size={16} /></button>
     </div>
   );
-}, (previous, next) => previous.post === next.post && previous.active === next.active);
+}, (previous, next) => previous.post === next.post && previous.active === next.active && previous.sequenceNumber === next.sequenceNumber && previous.onPostContextMenu === next.onPostContextMenu);
 
 function ProjectManagementModal({ kind, records, categories = [], categoryFilter = "all", loading, openingId = "", pinSavingId = "", onClose, onOpen, onReveal, onCopy, onRename, onDelete, onFilterCategory, onCreateCategory, onRenameCategory, onDeleteCategory, onReorderProjects, onAssignCategory, onTogglePin }) {
   const isChat = kind === "chat";
@@ -732,10 +703,10 @@ function PostCopyTargetDialog({ source, targets, loading, saving, error, onCance
   const visibleTargets = normalizedQuery
     ? targets.filter((item) => `${item.projectName || "未命名项目"} ${item.nickname || ""}`.toLocaleLowerCase().includes(normalizedQuery))
     : targets;
+  const selectedTarget = visibleTargets.find((item) => item.projectId === targetId);
   const submit = (event) => {
     event.preventDefault();
-    if (!targetId) return;
-    onConfirm(targets.find((item) => item.projectId === targetId));
+    if (selectedTarget && !loading && !saving) onConfirm(selectedTarget);
   };
   return <div className="library-overlay project-copy-overlay" role="dialog" aria-modal="true" aria-label="复制朋友圈到其他项目">
     <form className="project-copy-dialog post-copy-dialog post-copy-dialog-compact" onSubmit={submit}>
@@ -751,7 +722,7 @@ function PostCopyTargetDialog({ source, targets, loading, saving, error, onCance
         )) : <div className="library-empty">没有匹配的项目</div> : <div className="library-empty">没有可复制到的其他项目</div>}
       </div>
       {error && <small className="project-copy-error" role="alert">{error}</small>}
-      <footer><button type="button" onClick={onCancel} disabled={saving}>取消</button><button type="submit" className="primary" disabled={saving || loading || !targetId}>{saving ? "复制中…" : "确认复制"}</button></footer>
+      <footer><button type="button" onClick={onCancel} disabled={saving}>取消</button><button type="submit" className="primary" disabled={saving || loading || !selectedTarget}>{saving ? "复制中…" : "确认复制"}</button></footer>
     </form>
   </div>;
 }
@@ -912,6 +883,7 @@ const DetailPreview = memo(function DetailPreview({ profile, post, people, theme
   return <MomentsDetailPreview profile={profile} post={post} people={people} theme={theme} variant={simulatorAppManifest.adapters.preview} exportRef={exportRef} onBack={onBack} getImageSrc={(image) => displayImageSrc(image, true)} getImageFallbackSrc={(image) => image?.src || displayImageSrc(image, true)} getFullImageSrc={(image) => image?.src || displayImageSrc(image, true)} onImageOpen={onImageOpen} onReplaceImage={onReplaceImage} normalizeComments={normalizeCommentsForPost} formatPostTime={detailPostTime} formatCommentTime={detailCommentTime} />;
 }, (previous, next) => previous.profile === next.profile && previous.post === next.post && previous.people === next.people && previous.theme === next.theme && previous.onImageOpen === next.onImageOpen && previous.onReplaceImage === next.onReplaceImage);
 
+
 function SimulatorToolbar({
   activeTheme,
   onNew,
@@ -926,6 +898,7 @@ function SimulatorToolbar({
   saveDisabled,
   saving,
   onDelivery,
+  onDeliveryCopy,
   deliveryDisabled,
   busy = false,
   saveStatus = "saved",
@@ -941,7 +914,8 @@ function SimulatorToolbar({
       <button onClick={onImport} disabled={importing || busy} aria-label="加入到内容库" aria-busy={importing}><PaperPlaneTilt size={17} />加入到内容库</button>
       <button onClick={onProjectManagement} disabled={busy} aria-label="项目管理"><FolderOpen size={17} />项目管理</button>
       {onDelivery && <OriginalStatusToggle disabled={deliveryDisabled || busy} />}
-      {onDelivery && <button onClick={onDelivery} disabled={deliveryDisabled || busy} data-testid="delivery-export" aria-label="交付输出"><DownloadSimple size={17} />交付输出</button>}
+      {onDeliveryCopy && <button type="button" onClick={onDeliveryCopy} disabled={deliveryDisabled || busy} data-testid="delivery-copy" aria-label="交付文案"><Copy size={17} />交付文案</button>}
+      {onDelivery && <button type="button" onClick={() => onDelivery()} disabled={deliveryDisabled || busy} data-testid="delivery-export" aria-label="交付输出"><DownloadSimple size={17} />交付输出</button>}
       {onUndo && <button onClick={onUndo} disabled={undoDisabled || busy} aria-label="撤销上一步"><ArrowUUpLeft size={17} />撤销</button>}
       <button className={`primary ${saveStatus === "error" ? "save-error" : ""}`} onClick={onSave} disabled={saveDisabled || busy} aria-label={saveLabel} aria-busy={saving}><FloppyDisk size={17} />{saveLabel}</button>
     </div>
@@ -1039,10 +1013,13 @@ function CanonicalMomentsApp({ canonicalAsset, onCanonicalChange }) {
   async function importMedia(files, limit) {
     const selected = Array.from(files || []).filter(isMomentsImageFile).slice(0, Math.max(0, limit));
     if (!selected.length) throw new Error("请拖入图片文件");
-    const encoded = await readImages(selected, { preferLibraryImport: false });
-    const result = await canonicalMorrowRequest("moments-media-import", { media: encoded });
-    const imported = Array.isArray(result.media) ? result.media.filter(Boolean) : [];
-    if (imported.length !== encoded.length) throw new Error("有图片未能完整导入 Library");
+    const imported = [];
+    for (const file of selected) {
+      const media = await readMomentsMediaFiles([file]);
+      const result = await canonicalMorrowRequest("moments-media-import", { media });
+      if (!result.media?.[0]) throw new Error("有图片未能完整导入 Library");
+      imported.push(result.media[0]);
+    }
     return imported;
   }
 
@@ -1243,10 +1220,10 @@ function StandaloneCreationApp({ embedded = false, onCreateAsset, entryWorkspace
   const [exporting, setExporting] = useState("");
   const [cropper, setCropper] = useState(null);
   const [cropBusy, setCropBusy] = useState(false);
-  const imageViewer = useMomentsImageViewer();
+  const imageViewer = useMomentsImageViewer({ onLivePhotoChange: updateLivePhoto });
   const [exportResult, setExportResult] = useState(null);
   const [deliveryProgress, setDeliveryProgress] = useState(null);
-  const [deliveryTemplateDialog, setDeliveryTemplateDialog] = useState(null);
+  const [deliveryCopyDialog, setDeliveryCopyDialog] = useState(null);
   const [deliveryResult, setDeliveryResult] = useState(null);
   const [deliverySnapshot, setDeliverySnapshot] = useState(null);
   const [deliveryCaptureDraft, setDeliveryCaptureDraft] = useState(null);
@@ -1277,11 +1254,16 @@ function StandaloneCreationApp({ embedded = false, onCreateAsset, entryWorkspace
   useEffect(() => {
     if (!postCopyMenu) return undefined;
     const close = () => setPostCopyMenu(null);
+    const onKeyDown = (event) => { if (event.key === "Escape") close(); };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("blur", close);
     window.addEventListener("pointerdown", close);
     window.addEventListener("scroll", close, true);
     return () => {
       window.removeEventListener("pointerdown", close);
       window.removeEventListener("scroll", close, true);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("blur", close);
     };
   }, [postCopyMenu]);
   const [renameProjectSource, setRenameProjectSource] = useState(null);
@@ -1303,6 +1285,7 @@ function StandaloneCreationApp({ embedded = false, onCreateAsset, entryWorkspace
   const [currentChatArchiveDirectory, setCurrentChatArchiveDirectory] = useState("");
   const [currentChatArchiveCreatedAt, setCurrentChatArchiveCreatedAt] = useState("");
   const [chatRecordStarted, setChatRecordStarted] = useState(false);
+  const savedChatRef = useRef(null);
   const [chatSessionKey, setChatSessionKey] = useState(0);
   const [chatNewRecordPromptOpen, setChatNewRecordPromptOpen] = useState(false);
   const [savingChatArchive, setSavingChatArchive] = useState(false);
@@ -1349,7 +1332,8 @@ function StandaloneCreationApp({ embedded = false, onCreateAsset, entryWorkspace
     // an overlay that would contaminate the native screenshot pixels.
     const freezeDuringDelivery = (event) => {
       if (!deliveryRunRef.current) return;
-      if (event.composedPath().some((node) => node?.hasAttribute?.("data-delivery-control"))) return;
+      const path = event.composedPath();
+      if (!path.some((node) => node?.classList?.contains("app-shell")) || path.some((node) => node?.hasAttribute?.("data-delivery-control"))) return;
       event.preventDefault();
       event.stopImmediatePropagation();
     };
@@ -1361,7 +1345,9 @@ function StandaloneCreationApp({ embedded = false, onCreateAsset, entryWorkspace
       if (run) {
         run.canceled = true;
         run.unmounted = true;
-        if (run.sessionId) void window.desktop?.deliveryAbort?.({ sessionId: run.sessionId }).catch(() => {});
+        void window.desktop?.deliveryCopy?.({ action: "cancel", projectId: run.projectId }).catch(() => {});
+        if (run.sessionId && !run.committing) void window.desktop?.deliveryAbort?.({ sessionId: run.sessionId }).catch(() => {});
+        else if (!run.sessionId && run.beginRequestId) void window.desktop?.deliveryCancelBegin?.({ requestId: run.beginRequestId }).catch(() => {});
       }
     };
   }, []);
@@ -1401,6 +1387,7 @@ function StandaloneCreationApp({ embedded = false, onCreateAsset, entryWorkspace
     const history = projectHistoryRef.current;
     const previous = history.entries.pop();
     if (!previous) return;
+    imageViewer.close();
     resetDuplicateFeedback({ projectScope: true });
     suppressProjectHistoryRef.current += 1;
     setProject(previous.project);
@@ -1413,6 +1400,7 @@ function StandaloneCreationApp({ embedded = false, onCreateAsset, entryWorkspace
 
   useEffect(() => {
     const handleUndoShortcut = (event) => {
+      if (event.composedPath().some((node) => node?.classList?.contains("delivery-copy-dialog"))) return;
       if (activeWorkspace !== "moments" || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.key.toLowerCase() !== "z") return;
       event.preventDefault();
       undoLastMomentsChange();
@@ -1718,6 +1706,37 @@ function StandaloneCreationApp({ embedded = false, onCreateAsset, entryWorkspace
       momentMediaImportsRef.current -= 1;
       setMomentMediaBusy(momentMediaImportsRef.current > 0);
     }
+  }
+
+  function updateLivePhoto(target, enabled, { postId }) {
+    if (deliveryRunRef.current || exporting || !target.id) return false;
+    const latest = latestProjectStateRef.current;
+    // New drafts can receive an id from autosave while the lightbox is open.
+    // Match the image within this post only, even when other posts share its source.
+    const id = postId || latest.draft.id;
+    const editingDraft = !postId || latest.draft.id === postId;
+    const update = (post) => {
+      const index = post.images.findIndex((image) => image.id === target.id && isLivePhotoMedia(image));
+      if (index < 0) return post;
+      const images = post.images.slice();
+      images[index] = { ...images[index], livePhotoEnabled: enabled };
+      return { ...post, images };
+    };
+    const draft = editingDraft ? update(latest.draft) : latest.draft;
+    const saved = id && latest.project.posts.find((post) => post.id === id);
+    const updated = saved && update(saved);
+    if (editingDraft ? draft === latest.draft : !updated || updated === saved) {
+      imageViewer.close();
+      notify("照片已变更，请重新打开大图。");
+      return false;
+    }
+    const project = updated && updated !== saved
+      ? { ...latest.project, posts: latest.project.posts.map((post) => post === saved ? updated : post) }
+      : latest.project;
+    latestProjectStateRef.current = { ...latest, project, draft };
+    setProject(project);
+    setDraft(draft);
+    return true;
   }
 
   async function replaceDraftImage(imageId, files) {
@@ -2427,14 +2446,15 @@ function StandaloneCreationApp({ embedded = false, onCreateAsset, entryWorkspace
     setCopyProjectSource(item);
   }
 
-  function requestCopyPost(event, post) {
-    event?.preventDefault?.();
+  const requestCopyPost = useCallback((event, post) => {
+    event.preventDefault();
+    event.stopPropagation();
     setPostCopyMenu({
       x: Math.max(12, Math.min(window.innerWidth - 220, Number(event?.clientX) || 0)),
       y: Math.max(12, Math.min(window.innerHeight - 110, Number(event?.clientY) || 0)),
       post,
     });
-  }
+  }, []);
 
   async function collectPostCaption(post) {
     setPostCopyMenu(null);
@@ -2450,7 +2470,7 @@ function StandaloneCreationApp({ embedded = false, onCreateAsset, entryWorkspace
     }
   }
 
-  async function openPostCopyDialog(source) {
+  async function openPostCopyDialog(postId) {
     setPostCopyMenu(null);
     if (!managedProjectPath) {
       notify("请先保存当前项目，再复制朋友圈到其他项目");
@@ -2466,7 +2486,9 @@ function StandaloneCreationApp({ embedded = false, onCreateAsset, entryWorkspace
         return;
       }
     }
-    setPostCopySource({ projectName: project.projectName, post: source.post });
+    const post = currentSnapshot.posts.find((item) => item.id === postId);
+    if (!post) return notify("找不到这条朋友圈，请重新选择");
+    setPostCopySource({ projectName: project.projectName, post });
     setPostCopyTargets([]);
     setPostCopyError("");
     setPostCopyLoading(true);
@@ -2619,6 +2641,21 @@ function StandaloneCreationApp({ embedded = false, onCreateAsset, entryWorkspace
     await refreshChatArchives();
   }
 
+  // Chat archives are manually saved. Changing Library remounts this editor,
+  // so keep an unsaved conversation in place until the user saves or discards it.
+  useEffect(() => {
+    if (!chatRecordStarted) return undefined;
+    const guardChat = (event) => {
+      if (!event.detail?.switching) return;
+      const saved = savedChatRef.current;
+      if (!savingChatArchive && saved?.chat === chat && saved.theme === chatTheme) return;
+      event.detail.error = "聊天记录还未保存，请先在聊天模拟器保存或放弃本次编辑，再打开资源库。";
+      event.detail.promises.push(false);
+    };
+    window.addEventListener("morrow:flush-creation", guardChat);
+    return () => window.removeEventListener("morrow:flush-creation", guardChat);
+  }, [chatRecordStarted, chat, chatTheme, savingChatArchive]);
+
   async function saveCurrentChatArchive() {
     if (!chatRecordStarted) return null;
     setSavingChatArchive(true);
@@ -2638,6 +2675,7 @@ function StandaloneCreationApp({ embedded = false, onCreateAsset, entryWorkspace
           method: "POST",
           body: JSON.stringify({ record, filePath: currentChatArchivePath }),
         });
+      savedChatRef.current = { chat, theme: chatTheme };
       setCurrentChatArchiveId(chatId);
       setCurrentChatArchivePath(result?.filePath || currentChatArchivePath);
       setCurrentChatArchiveDirectory(result?.directory || currentChatArchiveDirectory);
@@ -2663,8 +2701,10 @@ function StandaloneCreationApp({ embedded = false, onCreateAsset, entryWorkspace
           body: JSON.stringify({ chatId: record.chatId, filePath: record.filePath }),
         });
       if (!result?.record?.chat) throw new Error("聊天记录格式不正确");
-      setChatTheme(result.record.theme === "dark" ? "dark" : "light");
-      setChat(normalizeChat(result.record.chat, result.record.chatId));
+      const opened = { chat: normalizeChat(result.record.chat, result.record.chatId), theme: result.record.theme === "dark" ? "dark" : "light" };
+      savedChatRef.current = opened;
+      setChatTheme(opened.theme);
+      setChat(opened.chat);
       setCurrentChatArchiveId(result.record.chatId);
       setCurrentChatArchivePath(result.filePath || record.filePath);
       setCurrentChatArchiveDirectory(result.directory || record.directory || "");
@@ -2808,33 +2848,32 @@ function StandaloneCreationApp({ embedded = false, onCreateAsset, entryWorkspace
 
   function cancelDelivery() {
     const run = deliveryRunRef.current;
-    if (!run || run.committing) return;
+    if (!run || run.canceled) return;
     run.canceled = true;
-    setDeliveryProgress((current) => current && ({ ...current, label: "正在取消，当前步骤结束后清理临时文件…", canceling: true }));
-    if (run.sessionId) void window.desktop?.deliveryAbort?.({ sessionId: run.sessionId }).catch(() => {});
-    else if (run.beginRequestId) void window.desktop?.deliveryCancelBegin?.({ requestId: run.beginRequestId })?.catch(() => {});
+    setDeliveryProgress({ label: "正在取消…", canceling: true });
+    void window.desktop.deliveryCopy({ action: "cancel", projectId: run.projectId }).catch(() => {});
+    if (run.committing) return;
+    if (run.sessionId) void window.desktop.deliveryAbort({ sessionId: run.sessionId }).catch(() => {});
+    else if (run.beginRequestId) void window.desktop.deliveryCancelBegin?.({ requestId: run.beginRequestId }).catch(() => {});
   }
 
-  function exportDelivery() {
-    if (deliveryRunRef.current || exporting || momentMediaImportsRef.current || sendingToMorrow) return;
-    const latest = latestProjectStateRef.current;
-    const snapshot = projectSnapshotWithDraft(latest.project, latest.draft);
-    if (!snapshot.posts.length) {
-      notify("请先添加需要交付的朋友圈内容");
+  function showDeliveryCopy(record) {
+    if (record?.cloudError || !record?.link || !record.copy?.trim() || !record.copy.includes(record.link)) {
+      setDeliveryResult({ message: deliveryErrorMessage(record?.cloudError || "未取得交付链接，请重试。"), retryCloud: true });
       return;
     }
-    const plan = buildMomentsDeliveryPlan(snapshot);
-    setDeliveryTemplateDialog({ plan, selectedFolders: momentsDeliveryFolderOptions(plan).map((option) => option.folder) });
+    setDeliveryCopyDialog({ copy: record.copy });
   }
 
-  async function runDeliveryExport(selectedFolders) {
+  async function exportDelivery(retryCloud = false) {
     if (deliveryRunRef.current || exporting || momentMediaImportsRef.current || sendingToMorrow) return;
-    if (!["deliveryBegin", "deliveryAppend", "deliveryFinish", "deliveryAbort"].every((method) => typeof window.desktop?.[method] === "function")) {
+    if (!["deliveryBegin", "deliveryAppend", "deliveryFinish", "deliveryAbort", "deliveryCopy"].every((method) => typeof window.desktop?.[method] === "function")) {
       notify("请在最新版 MORROW 桌面应用中使用交付输出");
       return;
     }
     if (!projectSnapshotWithDraft(project, draft).posts.length) return notify("请先添加需要交付的朋友圈内容");
     const run = {
+      projectId: project.projectId,
       canceled: false,
       sessionId: "",
       beginRequestId: globalThis.crypto?.randomUUID?.() || `delivery-${Date.now()}-${Math.random().toString(36).slice(2)}`,
@@ -2842,7 +2881,17 @@ function StandaloneCreationApp({ embedded = false, onCreateAsset, entryWorkspace
       unmounted: false,
     };
     deliveryRunRef.current = run;
-    const assertActive = () => { if (run.canceled || run.unmounted) throw new Error("交付输出已取消"); };
+    const unsubscribe = window.desktop.onDeliveryProgress?.((progress) => {
+      if (deliveryRunRef.current === run && !run.unmounted && !run.canceled) {
+        setDeliveryProgress(progress);
+      }
+    });
+    const assertActive = () => {
+      if (run.canceled || run.unmounted || latestProjectStateRef.current.project.projectId !== run.projectId) {
+        run.canceled = true;
+        throw new Error("交付输出已取消");
+      }
+    };
     setDeliveryResult(null);
     setExportResult(null);
     setExporting("delivery");
@@ -2860,12 +2909,25 @@ function StandaloneCreationApp({ embedded = false, onCreateAsset, entryWorkspace
       const latest = latestProjectStateRef.current;
       const snapshot = projectSnapshotWithDraft(latest.project, latest.draft);
       if (!snapshot.posts.length) throw new Error("项目中没有可交付的朋友圈内容。");
-      const plan = buildMomentsDeliveryPlan(snapshot);
-      setDeliveryProgress({ label: "请选择保存位置，随后核查并归集原图…", current: 0, total: plan.previews.length + 1 });
-      const started = await window.desktop.deliveryBegin({ project: momentsProjectPayload(snapshot), currentFilePath: latest.managedProjectPath, requestId: run.beginRequestId, selectedFolders });
+      const payload = { project: momentsProjectPayload(snapshot), currentFilePath: latest.managedProjectPath };
+      if (retryCloud) {
+        run.committing = true;
+        setDeliveryProgress({ label: "正在重试网盘交付…" });
+        const record = await window.desktop.deliveryCopy({ action: "retry", projectId: run.projectId, ...payload });
+        assertActive();
+        showDeliveryCopy(record);
+        return;
+      }
+      const plan = buildMomentsDeliveryPlan(snapshot, { baiduCompatible: true });
+      setDeliveryProgress({ label: "正在归集素材…" });
+      const started = await window.desktop.deliveryBegin({ ...payload, requestId: run.beginRequestId });
       if (started?.sessionId) run.sessionId = started.sessionId;
       if (started?.canceled) { run.canceled = true; return; }
       assertActive();
+      if (started?.resumed) {
+        showDeliveryCopy(started.deliveryCopy);
+        return;
+      }
       if (started?.ok === false || started?.issues?.length) {
         const error = new Error(started.message || "未能找到全部可验证的原图，请先关联原图。此次未生成交付文件夹。");
         error.issues = started.issues || [];
@@ -2880,7 +2942,7 @@ function StandaloneCreationApp({ embedded = false, onCreateAsset, entryWorkspace
         const item = previewItems[index];
         flushSync(() => {
           setDeliveryCaptureDraft({ ...item.post, images: [...item.post.images] });
-          setDeliveryProgress({ label: `正在输出排版：${item.name}`, current: index, total: previewItems.length + (started.previewNames?.includes(plan.timelineName) ? 1 : 0) });
+          setDeliveryProgress({ label: "正在生成排版图…", current: index, total: previewItems.length + (started.previewNames?.includes(plan.timelineName) ? 1 : 0) });
         });
         await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         assertActive();
@@ -2893,7 +2955,7 @@ function StandaloneCreationApp({ embedded = false, onCreateAsset, entryWorkspace
       }
       assertActive();
       if (started.previewNames?.includes(plan.timelineName)) {
-        flushSync(() => setDeliveryProgress({ label: "正在输出朋友圈主页完整长图…", current: previewItems.length, total: previewItems.length + 1 }));
+        flushSync(() => setDeliveryProgress({ label: "正在生成主页长图…", current: previewItems.length, total: previewItems.length + 1 }));
         await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         if (!timelineCaptureRef.current) throw new Error("个人主页预览未准备好，请重试。");
         const timelineCapture = await capturePixels(timelineCaptureRef.current, { scope: "full", pixelRatio: 3, kind: "moments", onScrollSettled: assertActive });
@@ -2902,23 +2964,28 @@ function StandaloneCreationApp({ embedded = false, onCreateAsset, entryWorkspace
       }
       assertActive();
       run.committing = true;
-      const totalCaptures = previewItems.length + (started.previewNames?.includes(plan.timelineName) ? 1 : 0);
-      setDeliveryProgress({ label: "正在逐张核验原图并完成交付文件夹…", current: totalCaptures, total: totalCaptures, committing: true });
+      setDeliveryProgress({ label: "正在核对交付文件…" });
       const result = await window.desktop.deliveryFinish({ sessionId: run.sessionId });
-      if (!result?.verified || !result?.directory) throw new Error("交付文件核验未完成，不能确认输出成功。");
+      if (!result?.verified) throw new Error("交付文件未通过核验，请重试。");
       run.sessionId = "";
-      if (!run.unmounted) setDeliveryResult({ ...result, status: "success" });
+      assertActive();
+      showDeliveryCopy(result.deliveryCopy);
     } catch (error) {
-      if (!run.canceled && !run.unmounted) setDeliveryResult({ status: "error", message: error?.message || "交付输出失败，请重试。", issues: error?.issues || [] });
+      if (!run.canceled && !run.unmounted) {
+        const message = deliveryErrorMessage(error);
+        if (message.includes("请先填写")) setDeliveryCopyDialog({ required: true, retryCloud, forProject: run.projectId });
+        else setDeliveryResult({ message, retryCloud, issues: error?.issues || [] });
+      }
     } finally {
       if (run.sessionId) {
         try { await window.desktop.deliveryAbort({ sessionId: run.sessionId }); }
         catch (error) { if (!run.unmounted) setDeliveryResult({ status: "error", message: `输出未完成，临时文件清理失败：${error?.message || "请重试"}` }); }
       }
+      if (unsubscribe) unsubscribe();
       if (deliveryRunRef.current === run) deliveryRunRef.current = null;
       if (!run.unmounted) {
         flushSync(() => { setDeliveryCaptureDraft(null); setDeliverySnapshot(null); setDeliveryProgress(null); setExporting(""); });
-        if (run.canceled) notify("交付输出已取消");
+        if (run.canceled) notify(run.committing ? "已停止交付，已完成的文件会保留" : "已取消交付");
       }
     }
   }
@@ -2936,7 +3003,11 @@ function StandaloneCreationApp({ embedded = false, onCreateAsset, entryWorkspace
       const previousPost = latest.draft.id === issue.postId ? latest.draft : latest.project.posts.find((post) => post.id === issue.postId);
       const replace = (post) => post?.id === issue.postId ? { ...post, images: post.images.map((image, index) => (
         issue.imageId ? image.id === issue.imageId : index === issue.imageIndex
-      ) ? { ...image, ...replacement, id: image.id } : image) } : post;
+      ) ? {
+        ...replacement, id: image.id,
+        ...(image.annotation ? { annotation: image.annotation } : {}),
+        ...(isLivePhotoMedia(image) && isLivePhotoMedia(replacement) && image.livePhotoEnabled === false ? { livePhotoEnabled: false } : {}),
+      } : image) } : post;
       const nextProject = { ...latest.project, posts: latest.project.posts.map(replace) };
       const nextDraft = replace(latest.draft);
       latestProjectStateRef.current = { ...latest, project: nextProject, draft: nextDraft };
@@ -2950,11 +3021,6 @@ function StandaloneCreationApp({ embedded = false, onCreateAsset, entryWorkspace
     } finally {
       setDeliveryRelinking("");
     }
-  }
-
-  async function revealDelivery() {
-    try { await window.desktop.deliveryReveal({ directory: deliveryResult.directory }); }
-    catch (error) { notify(`无法打开交付文件夹：${error?.message || "请检查保存位置"}`); }
   }
 
   async function exportAllPublishPages() {
@@ -3165,6 +3231,7 @@ function StandaloneCreationApp({ embedded = false, onCreateAsset, entryWorkspace
           saving={activeWorkspace === "chat" ? savingChatArchive : savingProject}
           saveStatus={activeWorkspace === "chat" ? "saved" : projectSaveStatus}
           onDelivery={activeWorkspace === "moments" ? exportDelivery : undefined}
+          onDeliveryCopy={activeWorkspace === "moments" && window.desktop?.deliveryCopy ? () => setDeliveryCopyDialog({}) : undefined}
           deliveryDisabled={Boolean(exporting || momentMediaBusy || sendingToMorrow)}
           busy={exporting === "delivery"}
         />
@@ -3174,21 +3241,19 @@ function StandaloneCreationApp({ embedded = false, onCreateAsset, entryWorkspace
       {deliveryProgress && <div className="delivery-progress" data-testid="delivery-progress" role="status" aria-live="polite">
         <div><strong>交付输出</strong><span>{deliveryProgress.label}</span></div>
         {deliveryProgress.total > 0 && <progress max={deliveryProgress.total} value={deliveryProgress.current} aria-label="交付输出进度" />}
-        <button type="button" data-delivery-control data-testid="delivery-cancel" onClick={cancelDelivery} disabled={Boolean(deliveryProgress.canceling || deliveryProgress.committing)}>{deliveryProgress.canceling ? "正在取消…" : "取消"}</button>
+        <button type="button" data-delivery-control data-testid="delivery-cancel" onClick={cancelDelivery} disabled={Boolean(deliveryProgress.canceling)}>{deliveryProgress.canceling ? "正在取消…" : "取消"}</button>
       </div>}
 
-      {deliveryTemplateDialog && <DeliveryTemplateDialog
-        plan={deliveryTemplateDialog.plan}
-        selectedFolders={deliveryTemplateDialog.selectedFolders}
-        onChange={(selectedFolders) => setDeliveryTemplateDialog((current) => current && ({ ...current, selectedFolders }))}
-        onClose={() => setDeliveryTemplateDialog(null)}
-        onConfirm={() => {
-          const selectedFolders = deliveryTemplateDialog.selectedFolders;
-          setDeliveryTemplateDialog(null);
-          void runDeliveryExport(selectedFolders);
+      {deliveryCopyDialog && <DeliveryCopyDialog
+        {...deliveryCopyDialog} projectId={project.projectId} currentFilePath={managedProjectPath}
+        onClose={() => setDeliveryCopyDialog(null)}
+        onSaved={() => {
+          setDeliveryCopyDialog(null);
+          if (deliveryCopyDialog.required && deliveryCopyDialog.forProject === latestProjectStateRef.current.project.projectId) {
+            void exportDelivery(deliveryCopyDialog.retryCloud);
+          }
         }}
       />}
-
       <>{activeWorkspace === "chat" ? (
           <ChatStudio
           key={chatSessionKey}
@@ -3268,7 +3333,7 @@ function StandaloneCreationApp({ embedded = false, onCreateAsset, entryWorkspace
                   {!project.posts.length ? <div className="editor-empty">发布后可在这里统一管理</div> : (
                     <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handlePostDrag}>
                       <SortableContext items={sortedProjectPosts.map((post) => post.id)} strategy={verticalListSortingStrategy}>
-                        <div className="post-list">{sortedProjectPosts.map((post, index) => <SortablePost key={post.id} post={post} sequenceNumber={sortedProjectPosts.length - index} active={post.id === draft.id || post.id === socialPostId} onEdit={editPost} onSocial={(item) => openPostDetail(item.id, true)} onDelete={deletePost} />)}</div>
+                        <div className="post-list">{sortedProjectPosts.map((post, index) => <SortablePost key={post.id} post={post} sequenceNumber={sortedProjectPosts.length - index} active={post.id === draft.id || post.id === socialPostId} onEdit={editPost} onSocial={(item) => openPostDetail(item.id, true)} onDelete={deletePost} onPostContextMenu={requestCopyPost} />)}</div>
                       </SortableContext>
                     </DndContext>
                   )}
@@ -3297,20 +3362,20 @@ function StandaloneCreationApp({ embedded = false, onCreateAsset, entryWorkspace
               {timelinePreviewMode !== "detail" && <button onClick={() => requestExport("timeline", "full")} disabled={!!exporting}><DownloadSimple size={17} />完整长图</button>}
             </div>
           </div>
-          <div className="preview-stage timeline-stage fitted-preview-stage"><FittedPhonePreview>{timelinePreviewMode === "detail" && socialPost ? <PhoneDeviceFrame ref={detailCaptureRef}><DetailPreview profile={profile} post={socialPost} people={people} theme={project.theme} exportRef={detailExportRef} onBack={() => setPreviewMode("timeline")} onImageOpen={(_, index) => imageViewer.open(index, socialPost.images)} onReplaceImage={(index, files) => replaceSavedPostImage(socialPost.id, index, files)} /></PhoneDeviceFrame> : <PhoneDeviceFrame ref={timelineCaptureRef}><TimelinePreview profile={previewProject.profile} posts={timelinePreviewPosts} theme={previewProject.theme} exportRef={timelineExportRef} selectedId={socialPostId || draft.id} onOpenPost={(postId) => openPostDetail(postId)} onPostContextMenu={(event, post) => requestCopyPost(event, post)} /></PhoneDeviceFrame>}</FittedPhonePreview></div>
+          <div className="preview-stage timeline-stage fitted-preview-stage"><FittedPhonePreview>{timelinePreviewMode === "detail" && socialPost ? <PhoneDeviceFrame ref={detailCaptureRef}><DetailPreview profile={profile} post={socialPost} people={people} theme={project.theme} exportRef={detailExportRef} onBack={() => setPreviewMode("timeline")} onImageOpen={(_, index) => imageViewer.open(index, socialPost.images, { postId: socialPost.id })} onReplaceImage={(index, files) => replaceSavedPostImage(socialPost.id, index, files)} /></PhoneDeviceFrame> : <PhoneDeviceFrame ref={timelineCaptureRef}><TimelinePreview profile={previewProject.profile} posts={timelinePreviewPosts} theme={previewProject.theme} exportRef={timelineExportRef} selectedId={socialPostId || draft.id} onOpenPost={(postId) => openPostDetail(postId)} onPostContextMenu={requestCopyPost} /></PhoneDeviceFrame>}</FittedPhonePreview></div>
           </section>,
         }}
       />}
 
       {imageViewer.element}
-      {deliveryResult && !deliveryTemplateDialog && <DeliveryResultDialog result={deliveryResult} relinking={deliveryRelinking} onClose={() => setDeliveryResult(null)} onReveal={revealDelivery} onRetry={exportDelivery} onRelink={relinkDeliveryOriginal} />}
+      {deliveryResult && <DeliveryErrorDialog result={deliveryResult} relinking={deliveryRelinking} onClose={() => setDeliveryResult(null)} onRetry={() => exportDelivery(deliveryResult.retryCloud)} onRelink={relinkDeliveryOriginal} />}
       {exportResult && <ExportResultPreview result={exportResult} onClose={() => setExportResult(null)} onReveal={() => revealExportedFile(exportResult.filePath)} />}
       {libraryOpen && <ProjectManagementModal kind="moments" records={libraryProjects} categories={projectCategories} categoryFilter={projectCategoryFilter} loading={libraryLoading} openingId={openingProjectId} pinSavingId={projectPinSavingId} onClose={() => setLibraryOpen(false)} onOpen={openManagedProject} onCopy={requestCopyManagedProject} onRename={requestRenameManagedProject} onReveal={revealManagedProject} onDelete={deleteManagedProject} onFilterCategory={setProjectCategoryFilter} onCreateCategory={requestCreateProjectCategory} onRenameCategory={requestRenameProjectCategory} onDeleteCategory={deleteProjectCategory} onReorderProjects={reorderManagedProjects} onAssignCategory={assignProjectCategory} onTogglePin={toggleManagedProjectPin} />}
       <ProjectCopyDialog source={copyProjectSource} saving={copyProjectSaving} onCancel={() => { if (!copyProjectSaving) setCopyProjectSource(null); }} onConfirm={(name, setError) => copyManagedProject(copyProjectSource, name, setError)} />
       <ProjectRenameDialog source={renameProjectSource} saving={renameProjectSaving} onCancel={() => { if (!renameProjectSaving) setRenameProjectSource(null); }} onConfirm={(name, setError) => renameManagedProject(renameProjectSource, name, setError)} />
       <ProjectCategoryDialog source={projectCategoryDialog} saving={projectCategorySaving} onCancel={() => { if (!projectCategorySaving) setProjectCategoryDialog(null); }} onConfirm={(name, setError) => projectCategoryDialog?.mode === "rename" ? renameProjectCategory(projectCategoryDialog.category, name, setError) : createProjectCategory(name, setError)} />
-      {postCopyMenu && <div className="post-copy-context-menu" role="menu" style={{ left: postCopyMenu.x, top: postCopyMenu.y }} onPointerDown={(event) => event.stopPropagation()}>
-        <button type="button" role="menuitem" onClick={() => void openPostCopyDialog({ projectName: project.projectName, post: postCopyMenu.post })}><Copy size={15} />复制到其他项目</button>
+      {postCopyMenu && <div className="post-copy-context-menu" role="menu" aria-label="朋友圈操作" style={{ left: postCopyMenu.x, top: postCopyMenu.y }} onPointerDown={(event) => event.stopPropagation()}>
+        <button type="button" role="menuitem" onClick={() => void openPostCopyDialog(postCopyMenu.post.id)}><Copy size={15} />复制到其他项目</button>
         <button type="button" role="menuitem" onClick={() => void collectPostCaption(postCopyMenu.post)}><Plus size={15} />将配文添加到文案库</button>
       </div>}
       <PostCopyTargetDialog source={postCopySource} targets={postCopyTargets} loading={postCopyLoading} saving={postCopySaving} error={postCopyError} onCancel={() => { if (!postCopySaving) setPostCopySource(null); }} onConfirm={copyPostToProject} />

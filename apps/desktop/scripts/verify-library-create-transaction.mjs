@@ -88,6 +88,34 @@ try {
   assert.equal(reopened.result.directory, suffixName.result.directory, "the last created Library must reopen after Host restart");
   assert(reopened.result.state?.planner, "the reopened Library must retain its initialized record");
 
+  // Simulate a NAS unavailable on start, followed by reconnecting at the same path.
+  await restarted.close(); restarted = null;
+  const external = path.join(sandbox, "external", "重连.library");
+  const pointer = path.join(dataRoot, ".morrow-settings.json");
+  const offline = JSON.stringify({ activeLibrary: external, activeLibraryId: "nas-id" });
+  await fs.writeFile(pointer, offline);
+  restarted = await startHost(dataRoot, "offline");
+  assert.equal((await request(restarted, "library")).response.ok, false);
+  const listed = (await request(restarted, "libraries")).result;
+  assert.equal(listed.active, "");
+  assert.equal(listed.libraries.find((entry) => entry.directory === external)?.active, false);
+  assert.equal(await fs.readFile(pointer, "utf8"), offline);
+  assert.equal(await fs.stat(external).catch(() => null), null);
+  await fs.mkdir(path.join(external, "records"), { recursive: true });
+  await fs.writeFile(path.join(external, "manifest.json"), JSON.stringify({ ...manifest, libraryId: "nas-id" }));
+  const record = path.join(external, "records", "library.json");
+  const state = { planner: { posts: [{ id: "post-1" }], assets: [] } };
+  const open = () => request(restarted, "library-open", { method: "POST", body: { directory: external } });
+  await fs.writeFile(record, JSON.stringify(state));
+  const connected = (await open()).result;
+  assert.deepEqual(connected.state, state);
+  state.planner.posts.push({ id: "post-2" });
+  await fs.writeFile(record, JSON.stringify(state));
+  const reread = (await open()).result;
+  assert.notEqual(connected.sessionId, reread.sessionId);
+  assert.deepEqual(reread.state, state);
+  assert.equal(await fs.readFile(record, "utf8"), JSON.stringify(state));
+
   const blockedRoot = path.join(sandbox, "blocked-root");
   await fs.writeFile(blockedRoot, "not a directory", "utf8");
   blockedHost = await startHost(blockedRoot, "write-failure");

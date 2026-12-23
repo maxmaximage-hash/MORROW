@@ -36,14 +36,26 @@ const entryFiles = [
   "electron/preload.cjs",
   "src/host/morrow-host.mjs",
   "src/host/publish-materials-transaction.mjs",
+  "src/host/live-photo-watermark.mjs",
+  "src/host/iphone-share.mjs",
+  "src/host/iphone-live-package.mjs",
   "src/host/system-status.mjs",
   "src/host/finder-sidebar-contract.mjs",
   "src/modules/creation-studio/host/creation-host.mjs",
   "src/modules/creation-studio/host/moments-project-assets.mjs",
   "src/modules/creation-studio/host/shared-avatar-source.mjs",
+  "src/modules/creation-studio/host/auto-delivery.mjs",
 ];
 const requiredFiles = [
   "dist/index.html",
+  "native/bin/morrow-live-watermark",
+  "native/bin/morrow-delivery-inspect",
+  "electron/baidu-delivery.cjs",
+  "electron/baidu-delivery-page.cjs",
+  "src/modules/shared/catalog/v1/eagle-readonly.mjs",
+  "src/modules/creation-studio/host/delivery-source.mjs",
+  "src/modules/creation-studio/host/auto-delivery.mjs",
+  "native/bin/morrow-iphone-share",
   "electron/main.cjs",
   "electron/creation-desktop.cjs",
   "electron/preload.cjs",
@@ -164,6 +176,12 @@ if (packagedPackageJson.version !== packageJson.version) fail(`候选包 package
 if (packagedPackageJson.build) fail("候选 Resources/app/package.json 不应携带 electron-builder build 配置");
 for (const relative of requiredFiles) {
   if (!await exists(path.join(resourcesApp, relative))) fail(`候选资源缺失：${relative}`);
+}
+for (const name of ["morrow-iphone-share", "morrow-live-watermark", "morrow-delivery-inspect"]) {
+  const helper = path.join(resourcesApp, "native/bin", name);
+  await fs.access(helper, fs.constants.X_OK);
+  if ((await execFileAsync("lipo", ["-archs", helper])).stdout.trim() !== "arm64") fail(`${name} 架构不匹配`);
+  await execFileAsync("codesign", ["--verify", "--strict", helper]);
 }
 for (const relative of ["data", ".license-admin", "license-state.json", ".license-state.json", "issued-licenses.json", "morrow-license-private.pem"]) {
   if (await exists(path.join(resourcesApp, relative))) fail(`候选包不允许包含运行数据或管理员凭据：${relative}`);

@@ -328,13 +328,60 @@ async function run() {
       window.setSize(1920, 1080); await pause(200);
       return { viewport: "1100x720", modes: ["light", "dark"], scrollable: true, footerVisible: true, compactRows };
     });
+    await check("New project autosaves and published posts collect distinct captions without manual actions", async () => {
+      const name = "caption-customer-new";
+      const text = "一桌春意 🍀\n𝑺𝒑𝒓𝒊𝒏𝒈";
+      const editor = ".moments-content-editor textarea";
+      const savedRows = (count) => waitFor(window, `scope.querySelector('.project-save-status.is-saved') && scope.querySelectorAll('.post-row').length===${count}`, "New project posts did not finish saving");
+      await click(window, ".header-actions [aria-label=新建]");
+      await waitFor(window, "scope.querySelector('.editor-scroll .field input')", "New project profile did not open");
+      await fill(window, ".editor-scroll .field input", name);
+      await clickText(window, ".editor-tabs button", "朋友圈内容");
+      await fill(window, editor, text);
+      await savedRows(1);
+      assert.equal(await evaluate(window, `return !!q('${testid("dialog")}');`), false, "Automatic collection must not interrupt editing");
+      await openManager(window);
+      await click(window, `${testid("category-tab")}[data-category-id="unclassified"]`);
+      await fill(window, testid("search"), "一桌春意");
+      const row = await entrySelector(window, text);
+      const collected = await captionEntry(text);
+      assert.equal(collected.categoryId, "");
+      await capture(window, "02a-new-project-auto-caption.png");
+      await closeManager(window);
+
+      await clickText(window, ".editor-scroll .section-heading button", "新建");
+      await fill(window, editor, `  ${text}  `);
+      await click(window, ".publish-action");
+      await savedRows(2);
+      const saved = (await request("creation/projects")).find((item) => item.projectName === name);
+      assert.ok(saved, "New managed project was not persisted");
+      const source = await fsp.readFile(saved.filePath);
+      assert.deepEqual(JSON.parse(source).posts.map((post) => post.text.trim()), [text, text]);
+      await openManager(window);
+      await fill(window, testid("search"), "一桌春意");
+      assert.equal(await evaluate(window, `return qa('${testid("entry")}').length;`), 1, "Repeated post added a second caption");
+      assert.equal(await entrySelector(window, text), row, "Repeated post replaced the existing caption");
+      await click(window, `${row} ${testid("delete")}`);
+      await click(window, testid("confirm-delete"));
+      await waitFor(window, `!q('${testid("entry")}')`, "Auto-collected caption was not deleted");
+      await closeManager(window);
+      assert.equal(sha(await fsp.readFile(saved.filePath)), sha(source), "Deleting an auto-collected caption rewrote project content");
+      await click(window, ".header-actions .theme-switch");
+      await savedRows(2);
+      await openManager(window);
+      await waitFor(window, `qa('${testid("entry")}').length===21`, "Reopening after a metadata save resurrected removed captions");
+      assert.equal(await evaluate(window, `return qa('${testid("text")}').some(n=>n.textContent===${JSON.stringify(text)});`), false);
+      await closeManager(window);
+      return { autosaved: true, unclassified: true, duplicatePosts: 2, uniqueCaptions: 1, deletedStaysDeleted: true };
+    });
     await click(window, "[aria-label=项目管理]");
     await waitFor(window, "scope.querySelector('[data-project-id=caption-customer-a]')", "Saved fixture project did not appear");
     await click(window, '[data-project-id="caption-customer-a"] .library-project-actions button');
     await waitFor(window, "scope.querySelectorAll('.post-row').length===4", "Source project did not load");
     await click(window, '[aria-label="返回主页"]');
     await waitFor(window, "scope.querySelector('.timeline-item[data-post-id=caption-customer-a-0]')", "Personal homepage did not open");
-    await check("Timeline right-click adds a caption and reports duplicates", async () => {
+    await check("Timeline right-click explicitly restores an edited-away caption and reports duplicates", async () => {
+      assert.ok(!(await request("creation/caption-library")).entries.some((entry) => entry.text === common));
       for (const expected of ["已添加到文案库", "已收录"]) {
         await click(window, '.timeline-item[data-post-id="caption-customer-a-0"]', "right");
         await waitFor(window, "scope.querySelector('.post-copy-context-menu')", "Timeline context menu did not open");
@@ -371,7 +418,11 @@ async function run() {
       await waitFor(window, `!q('${testid("dialog")}') && scope.querySelector('.moments-content-editor textarea')?.value===${JSON.stringify(external)}`, "Selected caption was changed or not applied");
       await waitUntil(async () => (await captionEntry(external)).usageCount === usageBefore + 1, "Successfully saved caption application did not add exactly one reference");
       assert.equal(JSON.parse(await fsp.readFile(a.filePath, "utf8")).posts.find((post) => post.id === "caption-customer-a-0")?.text, external, "Usage was recorded before the selected caption was saved in the project");
+      // Discard the edit before the autosave fires. A saved edit is a new
+      // caption, but a transient draft must not be harvested on input.
       await fill(window, ".moments-content-editor textarea", `${external}\n客户独有的新一句`);
+      await fill(window, ".moments-content-editor textarea", external);
+      await pause(550);
       const store = await request("creation/caption-library");
       assert.ok(store.entries.some((entry) => entry.text === external));
       assert.ok(!store.entries.some((entry) => entry.text.includes("客户独有的新一句")));

@@ -9,6 +9,7 @@ import os from "node:os";
 import { readLivePhotoPackage } from "../src/modules/shared/media/live-photo-package.mjs";
 import { hydrateMomentsProjectAssets, persistMomentsProjectAssets } from "../src/modules/creation-studio/host/moments-project-assets.mjs";
 import { buildMomentsDeliveryPlan } from "../src/modules/shared/moments-delivery-plan.js";
+import { mergeConcurrentValue } from "../src/modules/shared/persistence/concurrent-merge.mjs";
 import {
   libraryLiveVideoRef,
   readLibraryAssetOriginal,
@@ -24,7 +25,7 @@ const require = createRequire(import.meta.url);
 const execFileAsync = promisify(execFile);
 const { createLivePhotoFixtures, zip } = require("./lib/live-photo-fixtures.cjs");
 const repository = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
-const output = path.join(repository, "data/qa/live-photo-store");
+const output = process.env.MORROW_LIVE_PHOTO_QA_DIR || path.join(repository, "data/qa/live-photo-store");
 await fs.mkdir(output, { recursive: true });
 const run = await fs.mkdtemp(path.join(output, "run-"));
 const fixtures = await createLivePhotoFixtures(path.join(run, "fixtures"));
@@ -131,6 +132,38 @@ assert.equal(reopened.profile.avatarOriginalSource.original.sha256, second.origi
 assert.equal(reopened.profile.avatarOriginalSource.livePhoto.video.src, assetUrl(second.livePhoto.video.hash, "live"));
 assert.equal(reopened.posts[0].images[0].livePhoto.video.src, assetUrl(imported.livePhoto.video.hash, "live"));
 assert.equal((await persistMomentsProjectAssets(reopened, { libraryDirectory })).storedAssets.length, 0, "Reopening and saving existing Live Photos is idempotent");
+
+// Per-use delivery choices must not mutate the shared asset, even when a
+// second editor reorders the photos or uses the same source in another group.
+const occurrence = (id) => ({ ...runtimeImage(imported), id });
+const initial = {
+  projectId: "per-photo-delivery",
+  posts: [
+    { id: "first", images: [occurrence("a"), occurrence("b")] },
+    { id: "second", images: [occurrence("c")] },
+  ],
+};
+const reordered = structuredClone(initial);
+reordered.posts[0].images.reverse();
+const switched = structuredClone(initial);
+switched.posts[0].images[0].livePhotoEnabled = false;
+const merged = mergeConcurrentValue(initial, reordered, switched);
+const savedChoices = await persistMomentsProjectAssets(merged, { libraryDirectory });
+assert.equal(savedChoices.storedAssets.length, 0, "Changing a Live switch should never re-import the still");
+const restored = hydrateMomentsProjectAssets(JSON.parse(JSON.stringify(savedChoices.project)), assetUrl);
+const occurrences = restored.posts.flatMap((post) => post.images);
+assert.deepEqual(occurrences.map(({ id, livePhotoEnabled }) => [id, livePhotoEnabled]), [
+  ["b", undefined], ["a", false], ["c", undefined],
+], "The choice follows one photo through reordering, saving and reopening");
+assert.deepEqual(occurrences[1].original, imported.original);
+assert.deepEqual(occurrences[1].livePhoto, runtimeImage(imported).livePhoto);
+assert.equal(await verifyLibraryAsset(libraryDirectory, imported), true, "The shared original and motion remain intact");
+occurrences[1].livePhotoEnabled = true;
+const enabled = await persistMomentsProjectAssets(restored, { libraryDirectory });
+assert.equal(enabled.storedAssets.length, 0);
+assert.equal(enabled.project.posts[0].images[1].livePhotoEnabled, true);
+assert.deepEqual(enabled.project.posts[0].images[1].original, imported.original);
+
 const staleProfile = structuredClone(project);
 staleProfile.profile.avatarOriginalAsset = { assetId: `sha256:${"e".repeat(64)}`, hash: "e".repeat(64) };
 assert.equal((await persistMomentsProjectAssets(staleProfile, { libraryDirectory, resolveSource: () => { throw new Error("Must use the replacement Live descriptor"); } })).project.profile.avatarOriginalAsset.original.sha256, second.original.sha256);
@@ -180,10 +213,9 @@ for (const candidate of [process.env.FFMPEG_PATH, "ffmpeg", path.join(os.homedir
   catch (error) { if (error.code !== "ENOENT") throw error; }
 }
 if (ffmpeg) {
-  const motionSource = path.join(run, "fixtures", "synthetic-motion.mov");
+  const motionSource = fileURLToPath(new URL("./fixtures/live-photo-synthetic-audio.mov", import.meta.url));
   const hevcPath = path.join(run, "fixtures", "synthetic-hevc.mov");
-  await fs.writeFile(motionSource, videoBuffer);
-  await execFileAsync(ffmpeg, ["-hide_banner", "-loglevel", "error", "-y", "-i", motionSource, "-c:v", "libx265", "-tag:v", "hvc1", "-x265-params", "pools=1:frame-threads=1:log-level=error", "-pix_fmt", "yuv420p", "-an", hevcPath], { timeout: 30_000 });
+  await execFileAsync(ffmpeg, ["-hide_banner", "-loglevel", "error", "-y", "-i", motionSource, "-c:v", "libx265", "-tag:v", "hvc1", "-x265-params", "pools=1:frame-threads=1:log-level=error", "-pix_fmt", "yuv420p", "-c:a", "copy", hevcPath], { timeout: 30_000 });
   const hevcMotion = await fs.readFile(hevcPath);
   assert(hevcMotion.includes(Buffer.from("hvc1")), "The source motion fixture really contains HEVC");
   const hevcPackage = zip([["PHOTO.HEIC", heicPoster], ["PHOTO.MOV", hevcMotion]]);
@@ -196,10 +228,14 @@ if (ffmpeg) {
   assert(hevcPreview.includes(Buffer.from("avc1")), "HEVC source is converted to a browser H.264 derivative");
   const ffprobe = ffmpeg === "ffmpeg" ? "ffprobe" : path.join(path.dirname(ffmpeg), "ffprobe");
   const { stdout } = await execFileAsync(ffprobe, ["-v", "error", "-show_entries", "stream=codec_name,pix_fmt", "-of", "json", hevcPreviewPath]);
-  const videoStream = JSON.parse(stdout).streams[0];
+  const videoStream = JSON.parse(stdout).streams.find((stream) => stream.codec_name === "h264");
   assert.equal(videoStream.codec_name, "h264");
   assert.equal(videoStream.pix_fmt, "yuv420p");
   await execFileAsync(ffmpeg, ["-hide_banner", "-loglevel", "error", "-i", hevcPreviewPath, "-f", "null", "-"], { timeout: 30_000 });
+  const silent = await execFileAsync(ffprobe, ["-v", "error", "-select_streams", "a", "-show_entries", "stream=codec_name", "-of", "json", videoPath]);
+  assert.deepEqual(JSON.parse(silent.stdout).streams, [], "A silent Live Photo must stay silent");
+  const { stdout: pcm } = await execFileAsync(ffmpeg, ["-v", "error", "-i", hevcPreviewPath, "-map", "0:a:0", "-ac", "1", "-ar", "8000", "-f", "s16le", "-"], { encoding: "buffer", timeout: 30_000 });
+  assert(pcm.length >= 16000 && pcm.some((byte) => byte !== 0), "Live Photo preview must retain decodable, non-silent audio");
   hevcChecked = true;
 }
 
@@ -208,4 +244,4 @@ await assert.rejects(verifyLibraryAsset(libraryDirectory, imported), /动态资�
 await fs.writeFile(videoPath, movie);
 const serialized = JSON.parse(JSON.stringify(imported));
 assert.equal(await verifyLibraryAsset(libraryDirectory, serialized), true);
-console.log(JSON.stringify({ ok: true, checks: hevcChecked ? 82 : 75, heicChecked: true, hevcChecked, run, originalBytes: imported.original.bytes, originalSha256: imported.original.sha256, videoBytes: imported.livePhoto.video.bytes }));
+console.log(JSON.stringify({ ok: true, checks: hevcChecked ? 92 : 83, heicChecked: true, hevcChecked, run, originalBytes: imported.original.bytes, originalSha256: imported.original.sha256, videoBytes: imported.livePhoto.video.bytes }));

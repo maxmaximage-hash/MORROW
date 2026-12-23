@@ -8,7 +8,7 @@ import { promisify } from "node:util";
 import { purgeExpiredAssetRecords } from "../modules/private-domain/asset-trash.js";
 import { createLicenseService } from "../modules/private-domain/license/server.mjs";
 import {
-  morrowPublishedImageRequiresTransform,
+  watermarkSchema,
   normalizeMorrowExportOptions,
   prepareMorrowPublishedImage,
   renderMorrowThumbnail,
@@ -25,11 +25,16 @@ import {
   libraryThumbnailRef,
   libraryLiveVideoRef,
   detectEagleFileProvenance,
+  fingerprintLibraryFile,
   renderLibraryImagePreview,
   resolveLibraryAssetPath,
   storeLibraryImageBuffer,
 } from "../modules/shared/media/library-image-store.mjs";
+import { watermarkStagedPhoto } from "./live-photo-watermark.mjs";
+import { writeIphoneLivePackage } from "./iphone-live-package.mjs";
+import { prepareIphoneBatch, validateIphoneBatch } from "./iphone-share.mjs";
 import { serveMediaFile } from "../modules/shared/media/serve-media.mjs";
+import { isPublishLivePhoto } from "../modules/shared/media/live-photo-client.mjs";
 import { creationLibraryAssetHash } from "../modules/shared/media/creation-asset-transfer.mjs";
 import { normalizeMediaAnnotationMap, pruneMediaAnnotationMap, stableMediaIdentity } from "../modules/shared/media-annotation/index.mjs";
 import { mergeConcurrentValue } from "../modules/shared/persistence/concurrent-merge.mjs";
@@ -47,7 +52,6 @@ const morrowDataRoot = path.resolve(process.env.MORROW_DATA_ROOT || path.join(pr
 const settingsFile = path.join(morrowDataRoot, ".morrow-settings.json");
 const imagePickerSettingsFile = path.join(morrowDataRoot, ".image-picker.json");
 const localPublishMaterialsDirectory = path.join(morrowDataRoot, PUBLISH_FOLDER_NAME);
-const localPublishWatermarkRuntimeDirectory = path.join(morrowDataRoot, ".runtime", "watermark");
 const publishMaterialsSidebarMarker = path.join(morrowDataRoot, ".publish-folder-finder-sidebar.json");
 const morrowLicenseService = createLicenseService({ dataRoot: morrowDataRoot });
 
@@ -187,25 +191,28 @@ async function siblingLibraryCandidates(directory) {
   return [...new Map(candidates.map((candidate) => [candidate.directory, candidate])).values()];
 }
 
-async function writeActiveLibrarySettings() {
+async function writeActiveLibrarySettings(directory = activeLibraryDirectory, identity = activeLibraryIdentity) {
   await fs.mkdir(morrowDataRoot, { recursive: true });
   // Creation Host reads this pointer independently while saves are running.
   // Replace it atomically so readers never observe a truncated JSON file.
   await writeJsonAtomic(settingsFile, {
-    activeLibrary: activeLibraryDirectory,
-    activeLibraryId: activeLibraryIdentity.libraryId,
-    activeLibraryCreatedAt: activeLibraryIdentity.createdAt,
-    activeLibraryInode: activeLibraryIdentity.inode,
-    activeLibraryRevision: activeLibraryIdentity.revision,
+    activeLibrary: directory,
+    activeLibraryId: identity.libraryId,
+    activeLibraryCreatedAt: identity.createdAt,
+    activeLibraryInode: identity.inode,
+    activeLibraryRevision: identity.revision,
     updatedAt: new Date().toISOString(),
   });
 }
 
 async function ensureLibraryIdentity(directory, name = "") {
   const resolved = validateLibraryDirectory(directory);
-  await fs.mkdir(resolved, { recursive: true });
   let manifest = {};
-  try { manifest = JSON.parse(await fs.readFile(path.join(resolved, "manifest.json"), "utf8")); } catch { manifest = {}; }
+  try {
+    manifest = JSON.parse(await fs.readFile(path.join(resolved, "manifest.json"), "utf8"));
+  } catch (error) {
+    if (error.code !== "ENOENT") throw new Error("无法读取资源库标识文件 manifest.json，请检查文件和访问权限。");
+  }
   const normalizedManifest = {
     ...manifest,
     format: "morrow-library",
@@ -217,7 +224,7 @@ async function ensureLibraryIdentity(directory, name = "") {
     revision: Math.max(0, Number(manifest.revision || 0)),
   };
   if (JSON.stringify(normalizedManifest) !== JSON.stringify(manifest)) {
-    await fs.writeFile(path.join(resolved, "manifest.json"), JSON.stringify(normalizedManifest, null, 2), "utf8");
+    await writeJsonAtomic(path.join(resolved, "manifest.json"), normalizedManifest);
   }
   const stat = await fs.stat(resolved);
   return { libraryId: normalizedManifest.libraryId, createdAt: normalizedManifest.createdAt, inode: Number(stat.ino || 0), revision: normalizedManifest.revision };
@@ -241,40 +248,37 @@ async function recoverConfiguredLibrary(settings, configured) {
   return recovered;
 }
 
-async function loadActiveLibraryDirectory() {
-  if (activeLibraryLoaded) return activeLibraryDirectory;
-  await fs.mkdir(morrowDataRoot, { recursive: true });
-  try {
-    const settings = JSON.parse(await fs.readFile(settingsFile, "utf8"));
-    const configured = validateLibraryDirectory(settings.activeLibrary);
-    const recovered = await recoverConfiguredLibrary(settings, configured);
-    if (!recovered) throw new Error("当前 Library 已被移动或重命名，请通过“打开已有 Library”重新定位");
-    activeLibraryDirectory = recovered.directory;
-    activeLibraryIdentity = await ensureLibraryIdentity(recovered.directory);
-    activeLibraryLoaded = true;
-    await writeActiveLibrarySettings();
-  } catch {
-    const settingsExists = await fs.stat(settingsFile).catch(() => null);
-    if (settingsExists) throw new Error("当前 Library 已被移动或重命名，请通过“打开已有 Library”重新定位");
-    activeLibraryLoaded = true;
-    activeLibraryDirectory = "";
-    throw new Error("请先在资源库管理中创建或打开顶层 .library");
-  }
-  return activeLibraryDirectory;
+async function configuredLibrary() {
+  const settings = await fs.readFile(settingsFile, "utf8").then(JSON.parse).catch(() => null);
+  if (!settings?.activeLibrary) throw new Error("请选择已有资源库或新建资源库。");
+  const configured = validateLibraryDirectory(settings.activeLibrary);
+  const recovered = await recoverConfiguredLibrary(settings, configured);
+  if (!recovered) throw new Error("找不到上次使用的资源库，请连接磁盘或网络后点击“打开”，也可以从访达重新选择。");
+  return recovered;
 }
 
-async function setActiveLibraryDirectory(directory) {
-  activeLibraryDirectory = validateLibraryDirectory(directory);
-  activeLibraryIdentity = await ensureLibraryIdentity(activeLibraryDirectory);
-  activeLibrarySessionId = crypto.randomUUID();
+async function commitLibrary(directory, identity, newSession = false) {
+  // Creation Studio follows this settings file. Do not point it at a candidate
+  // until the contents have been read and the settings update has succeeded.
+  await writeActiveLibrarySettings(directory, identity);
+  activeLibraryDirectory = directory;
+  activeLibraryIdentity = identity;
+  if (newSession) activeLibrarySessionId = crypto.randomUUID();
   activeLibraryLoaded = true;
-  await writeActiveLibrarySettings();
+  return directory;
+}
+
+async function loadActiveLibraryDirectory() {
+  if (activeLibraryLoaded) return activeLibraryDirectory;
+  await readCurrentLibrary();
   return activeLibraryDirectory;
 }
 
 async function resolveActiveLibraryRename() {
   await loadActiveLibraryDirectory();
+  const session = activeLibrarySessionId;
   const current = await inspectLibraryDirectory(activeLibraryDirectory);
+  if (session !== activeLibrarySessionId) throw new Error("资源库已切换，请重试。");
   if (current && current.libraryId === activeLibraryIdentity.libraryId) {
     activeLibraryIdentity = { libraryId: current.libraryId, createdAt: current.createdAt, inode: current.inode, revision: Number(current.manifest?.revision || 0) };
     return activeLibraryDirectory;
@@ -283,11 +287,10 @@ async function resolveActiveLibraryRename() {
   const renamed = candidates.find((candidate) => candidate.libraryId && candidate.libraryId === activeLibraryIdentity.libraryId)
     || candidates.find((candidate) => activeLibraryIdentity.inode && candidate.inode === activeLibraryIdentity.inode)
     || null;
-  if (!renamed) throw new Error("当前 Library 已被移动或重命名，请通过“打开已有 Library”重新定位");
-  activeLibraryDirectory = renamed.directory;
-  activeLibraryIdentity = await ensureLibraryIdentity(renamed.directory);
-  await writeActiveLibrarySettings();
-  return activeLibraryDirectory;
+  if (!renamed) throw new Error("暂时无法访问资源库，请检查磁盘或网络连接，或从访达重新选择。");
+  const identity = await ensureLibraryIdentity(renamed.directory);
+  if (session !== activeLibrarySessionId) throw new Error("资源库已切换，请重试。");
+  return commitLibrary(renamed.directory, identity);
 }
 
 function activeLibraryResponse(state) {
@@ -662,11 +665,11 @@ async function localMediaPath(source = "") {
   return "";
 }
 
-async function resolveWatermarkImagePath(source = "") {
+async function resolveWatermarkImagePath(source = "", directory = activeLibraryDirectory) {
   const value = String(source || "").trim();
   const watermarkFile = value.match(/^\/api\/morrow\/watermark-media\/([^/?#]+)$/)?.[1];
   if (watermarkFile) {
-    const filePath = libraryPath("watermark-assets", path.basename(watermarkFile));
+    const filePath = libraryPathFor(directory, "watermark-assets", path.basename(watermarkFile));
     const stat = await fs.stat(filePath).catch(() => null);
     if (!stat?.isFile()) throw new Error("图形水印素材不存在，请重新选择");
     return filePath;
@@ -677,8 +680,8 @@ async function resolveWatermarkImagePath(source = "") {
   const hash = crypto.createHash("sha256").update(image.buffer).digest("hex");
   const extension = watermarkImageExtensions.has(image.extension) ? image.extension : ".png";
   const fileName = `${hash}${extension}`;
-  const filePath = libraryPath("watermark-assets", fileName);
-  await fs.mkdir(libraryPath("watermark-assets"), { recursive: true });
+  const filePath = libraryPathFor(directory, "watermark-assets", fileName);
+  await fs.mkdir(libraryPathFor(directory, "watermark-assets"), { recursive: true });
   try { await fs.access(filePath); } catch { await fs.writeFile(filePath, image.buffer); }
   return filePath;
 }
@@ -715,24 +718,8 @@ async function storeVideo(source) {
 
 async function storeMedia(value) {
   const source = typeof value === "string" ? value : value?.src || value?.thumbSrc || "";
-  const sourceName = String(value?.name || value?.sourceName || source).split(/[?#]/, 1)[0];
+  const sourceName = String(value?.name || value?.sourceName || (source.startsWith("data:") ? "" : source)).split(/[?#]/, 1)[0];
   const livePackage = /\.(livp|libp)$/i.test(sourceName);
-  if (livePackage && !value?.livePhoto) {
-    if (!isStructuredLibrary(activeLibraryDirectory)) throw new Error("请在资源库管理中打开 .library 后导入 Live 照片");
-    // Registered macOS file types can supply a custom MIME for LIVP. The
-    // extension and validated package contents, not that MIME, identify it.
-    const data = String(source).match(/^data:(?:[a-zA-Z0-9.+-]+\/[a-zA-Z0-9.+-]+)?;base64,([a-zA-Z0-9+/=\s]+)$/);
-    const sourcePath = data ? "" : await localImagePath(source);
-    if (!data && !sourcePath) throw new Error("Live 原包无法读取，请重新选择文件");
-    const buffer = data ? Buffer.from(data[1], "base64") : await fs.readFile(sourcePath);
-    const external = detectEagleFileProvenance(sourcePath);
-    const asset = await storeLibraryImageBuffer({ libraryDirectory: activeLibraryDirectory, buffer, kind: "content", preserveOriginal: !external,
-      originalDescriptor: external ? { storage: "external", ...external } : null,
-      provenance: { sourceId: "morrow.media-import.v1", ...external, sourcePath, sourceName: path.basename(sourceName) } });
-    return { id: value?.id || crypto.randomUUID(), name: path.basename(sourceName), assetId: asset.assetId, hash: asset.hash, original: asset.original, mediaType: "live-photo",
-      src: `/api/morrow/media/${asset.hash}.jpg`, thumbSrc: `/api/morrow/thumbnail/${asset.hash}.jpg`,
-      livePhoto: { ...asset.livePhoto, video: { ...asset.livePhoto.video, src: `/api/morrow/live-photo/${asset.livePhoto.video.hash}` } } };
-  }
   if (value?.livePhoto) {
     const hash = String(value.livePhoto?.video?.hash || "");
     if (!/^[a-f0-9]{64}$/.test(hash)) throw new Error("Live 动态内容引用无效");
@@ -742,9 +729,46 @@ async function storeMedia(value) {
       livePhoto: { ...value.livePhoto, video: { ...value.livePhoto.video, src: `/api/morrow/live-photo/${hash}` } } };
   }
   const isVideo = typeof value === "object" ? value?.mediaType === "video" || String(value?.mimeType || "").startsWith("video/") : /\.(?:mp4|mov|m4v|webm|ogv)(?:[?#].*)?$/i.test(source);
-  if (!isVideo) return `/api/morrow/media/${await storeImage(source)}`;
-  const fileName = await storeVideo(source);
-  return { src: `/api/morrow/video/${fileName}`, mediaType: "video", mimeType: videoContentType(fileName) };
+  if (isVideo && !livePackage) {
+    const fileName = await storeVideo(source);
+    return { src: `/api/morrow/video/${fileName}`, mediaType: "video", mimeType: videoContentType(fileName) };
+  }
+  if (!isStructuredLibrary(activeLibraryDirectory)) {
+    if (livePackage) throw new Error("请在资源库管理中打开 .library 后导入 Live 照片");
+    return `/api/morrow/media/${await storeImage(source)}`;
+  }
+  // Already stored sources refer to preview masters. Never import those as
+  // originals, including when a simulator session becomes a persistent URL.
+  const existing = source.match(/^\/api\/morrow\/media\/([^/?#]+)$/)?.[1];
+  // FileReader may label HEIC or Live Photos as generic binary data.
+  const data = source.match(/^data:(?:[a-zA-Z0-9.+-]+\/[a-zA-Z0-9.+-]+)?;base64,([a-zA-Z0-9+/=\s]+)$/);
+  const image = existing ? { storedFile: path.basename(existing) }
+    : data ? { buffer: Buffer.from(data[1], "base64") } : await readImageSource(source);
+  if (image.storedFile) {
+    const src = `/api/morrow/media/${image.storedFile}`;
+    if (!value?.original) return src;
+    const hash = canonicalMediaHash(image.storedFile);
+    if (!hash || (value.hash && value.hash !== hash)) throw new Error("图片来源与预览不匹配，请重新关联原图");
+    return { ...value, src, hash, thumbSrc: `/api/morrow/thumbnail/${image.storedFile}` };
+  }
+  const sourcePath = image.filePath || "";
+  const external = detectEagleFileProvenance(sourcePath);
+  const name = path.basename(sourceName);
+  const asset = await storeLibraryImageBuffer({
+    libraryDirectory: activeLibraryDirectory,
+    buffer: await imageSourceBuffer(image),
+    kind: "content",
+    preserveOriginal: !external,
+    originalDescriptor: external ? { storage: "external", ...external } : null,
+    provenance: { sourceId: "morrow.media-import.v1", ...external, sourcePath, sourceName: name },
+  });
+  return {
+    id: value?.id || value?.mediaId || crypto.randomUUID(), name,
+    assetId: asset.assetId, hash: asset.hash, original: asset.original,
+    mediaType: asset.livePhoto ? "live-photo" : "image",
+    src: `/api/morrow/media/${asset.hash}.jpg`, thumbSrc: `/api/morrow/thumbnail/${asset.hash}.jpg`,
+    ...(asset.livePhoto ? { livePhoto: { ...asset.livePhoto, video: { ...asset.livePhoto.video, src: `/api/morrow/live-photo/${asset.livePhoto.video.hash}` } } } : {}),
+  };
 }
 
 async function importCreationAssetImages(images = []) {
@@ -1026,6 +1050,9 @@ async function normalizeImages(entity = {}) {
       normalized.push({ ...source, ...media, id: source.id || source.mediaId || stableMediaIdentity(source) });
     } else if (typeof source === "object" && source) {
       normalized.push({ ...source, src: media, id: source.id || source.mediaId || stableMediaIdentity({ ...source, src: media }) });
+    } else if (media?.original) {
+      // Keep the annotation key of legacy inline strings during normalization.
+      normalized.push({ ...media, id: stableMediaIdentity(source) });
     } else {
       normalized.push(media);
     }
@@ -1125,7 +1152,7 @@ function eventSnapshot(post = {}, asset = {}) {
   };
 }
 
-async function normalizePublishEvents(events, posts, assets) {
+async function normalizePublishEvents(events, posts, assets, normalizeHistory) {
   const postsById = new Map(posts.map((post) => [post.id, post]));
   const assetsById = new Map(assets.map((asset) => [asset.id, asset]));
   const normalized = (Array.isArray(events) ? events : []).flatMap((event) => {
@@ -1133,6 +1160,7 @@ async function normalizePublishEvents(events, posts, assets) {
     const asset = event.assetId ? assetsById.get(event.assetId) : null;
     const globalEvent = !event.postId && !event.assetId;
     if (!globalEvent && !post && !asset && !event.snapshot) return [];
+    if (!normalizeHistory) return [event];
     const missingPost = Boolean(event.postId && !post);
     const missingAsset = Boolean(event.assetId && !asset);
     return [{
@@ -1145,6 +1173,7 @@ async function normalizePublishEvents(events, posts, assets) {
       orphaned: Boolean(!globalEvent && (missingPost || missingAsset)),
     }];
   });
+  if (!normalizeHistory) return normalized;
   return Promise.all(normalized.map(async (event) => ({
     ...event,
     // Historical publish snapshots may still contain inline data URLs even
@@ -1195,9 +1224,7 @@ async function normalizeLibraryState(state = {}, { normalizeHistory = true } = {
   // those bytes unchanged during normal saves so an SMB index lock on another
   // device cannot block or fail an otherwise unrelated edit. History media
   // migration is deliberately outside the automatic save path.
-  const publishEvents = normalizeHistory
-    ? await normalizePublishEvents(sourcePublishEvents, normalizedPosts, normalizedAssets)
-    : sourcePublishEvents;
+  const publishEvents = await normalizePublishEvents(sourcePublishEvents, normalizedPosts, normalizedAssets, normalizeHistory);
   return {
     ...state,
     profile: await normalizeProfile(state.profile || {}),
@@ -1211,17 +1238,22 @@ async function normalizeLibraryState(state = {}, { normalizeHistory = true } = {
   };
 }
 
-async function readLibraryState() {
-  await ensureLibrary();
+async function readLibraryState(directory) {
   // Reading a Library must never synchronously rewrite historical media. Older
   // Libraries can contain large inline images in publish-history snapshots;
   // migrating those images over SMB can take minutes or fail while another
   // device is indexing the same Library. Return the verified record first so
   // the renderer shows the user's existing content. The normal save path still
   // normalizes inline media before it writes a new revision.
-  const state = JSON.parse(await fs.readFile(libraryPath("records", "library.json"), "utf8"));
-  if (!state || typeof state !== "object" || !state.planner || typeof state.planner !== "object") {
-    throw new Error("当前 Library 内容格式无效，未加载任何空白内容");
+  let state;
+  try {
+    state = JSON.parse(await fs.readFile(libraryPathFor(directory, "records", "library.json"), "utf8"));
+  } catch (error) {
+    if (error instanceof SyntaxError) throw new Error("资源库的 library.json 无法解析，请检查文件或备份。");
+    throw new Error("无法读取资源库的 records/library.json，请检查磁盘连接和访问权限。");
+  }
+  if (!Array.isArray(state?.planner?.posts) || !Array.isArray(state.planner.assets)) {
+    throw new Error("资源库缺少有效的排期或内容列表，未载入空白数据。");
   }
   const assets = Array.isArray(state.planner.assets) ? state.planner.assets : [];
   const { retainedAssets, purgedIds } = purgeExpiredAssetRecords(assets);
@@ -1232,10 +1264,8 @@ async function readLibraryState() {
   const publishEvents = Array.isArray(state.planner.publishEvents)
     ? state.planner.publishEvents.filter((event) => !eventReferencesRemovedRecords(event, purgedIds, purgedPostIds))
     : [];
-  return saveLibraryState({
-    ...state,
-    planner: { ...state.planner, assets: retainedAssets, posts, publishEvents },
-  });
+  // Filter expired trash for display. Only a normal save should write a revision.
+  return { ...state, planner: { ...state.planner, assets: retainedAssets, posts, publishEvents } };
 }
 
 async function backupLibraryRecord() {
@@ -1330,8 +1360,11 @@ async function maintainMediaRetention(record, forcePurge = new Set()) {
 }
 
 async function listLibraries() {
-  if (activeLibraryDirectory) await resolveActiveLibraryRename();
-  else await loadActiveLibraryDirectory().catch(() => {});
+  // A temporarily unmounted external Library must remain selectable. Reading
+  // the list must not itself open the remembered path or create a blank Library.
+  const remembered = await fs.readFile(settingsFile, "utf8").then(JSON.parse)
+    .then((settings) => validateLibraryDirectory(settings.activeLibrary)).catch(() => "");
+  if (activeLibraryDirectory) await resolveActiveLibraryRename().catch(() => {});
   await fs.mkdir(morrowDataRoot, { recursive: true });
   const entries = await fs.readdir(morrowDataRoot, { withFileTypes: true });
   const libraries = [];
@@ -1349,16 +1382,15 @@ async function listLibraries() {
       active: directory === activeLibraryDirectory,
     });
   }
-  if (activeLibraryDirectory && !libraries.some((library) => library.directory === activeLibraryDirectory)) {
-    let manifest = {};
-    try { manifest = JSON.parse(await fs.readFile(path.join(activeLibraryDirectory, "manifest.json"), "utf8")); } catch { manifest = {}; }
+  const recent = activeLibraryDirectory || remembered;
+  if (recent && !libraries.some((library) => library.directory === recent)) {
     libraries.push({
-      directory: activeLibraryDirectory,
-      name: libraryNameFromDirectory(activeLibraryDirectory),
-      libraryId: String(manifest.libraryId || ""),
-      updatedAt: manifest.updatedAt || manifest.createdAt || "",
-      active: true,
-      external: true,
+      directory: recent,
+      name: libraryNameFromDirectory(recent),
+      libraryId: activeLibraryIdentity.libraryId,
+      updatedAt: activeLibraryIdentity.createdAt,
+      active: recent === activeLibraryDirectory,
+      external: path.dirname(recent) !== morrowDataRoot,
     });
   }
   // A migrated .morrow sibling is retained on disk as a recovery copy, but it
@@ -1375,7 +1407,6 @@ async function listLibraries() {
 async function createLibrary(name) {
   const libraryName = safeName(name, "新朋友圈资产库").replace(/\.library$/i, "").trim() || "新朋友圈资产库";
   const directory = validateLibraryDirectory(path.join(morrowDataRoot, `${libraryName}.library`));
-  await librarySaveQueue;
   try {
     await fs.mkdir(morrowDataRoot, { recursive: true });
   } catch (error) {
@@ -1391,8 +1422,7 @@ async function createLibrary(name) {
     // active pointer is updated only after this rename succeeds.
     await fs.rename(stageDirectory, directory);
     renamed = true;
-    await setActiveLibraryDirectory(directory);
-    return activeLibraryResponse(await readLibraryState());
+    return await activateLibrary(directory);
   } catch (error) {
     await fs.rm(stageDirectory, { recursive: true, force: true }).catch(() => {});
     if (renamed) await fs.rm(directory, { recursive: true, force: true }).catch(() => {});
@@ -1400,14 +1430,53 @@ async function createLibrary(name) {
   }
 }
 
-async function openLibrary(directory) {
+async function prepareLibrary(target) {
+  const candidate = await inspectLibraryDirectory(target);
+  if (!candidate) throw new Error("找不到这个资源库，请检查磁盘或网络连接后重试。");
+  const state = await readLibraryState(target);
+  const identity = await ensureLibraryIdentity(target);
+  if (candidate.libraryId && (candidate.libraryId !== identity.libraryId || Number(candidate.manifest.revision || 0) !== identity.revision)) {
+    throw new Error("读取期间资源库已更新，请重新打开。");
+  }
+  return { state, identity };
+}
+
+async function activateLibrary(directory, response) {
   const target = validateLibraryDirectory(directory);
-  const stat = await fs.stat(target).catch(() => null);
-  if (!stat?.isDirectory()) throw new Error("找不到这个 Library");
-  await librarySaveQueue;
-  await setActiveLibraryDirectory(target);
-  await ensureLibrary();
-  return activeLibraryResponse(await readLibraryState());
+  // Keep the commit outside the race so a late NAS read can never switch
+  // the Library behind the user's back after the operation timed out.
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error("打开资源库超时，请检查磁盘或网络连接后重试。")), 20_000);
+  });
+  try {
+    const { state, identity } = await Promise.race([prepareLibrary(target), timeout]);
+    if (response?.destroyed) throw new Error("本次读取已取消。");
+    await commitLibrary(target, identity, true);
+    return activeLibraryResponse(state);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function readCurrentLibrary(response) {
+  if (!activeLibraryLoaded) {
+    const { directory } = await configuredLibrary();
+    // A manual open or another startup request may win during path recovery.
+    return queueLibraryOperation(() => activeLibraryLoaded
+      ? readCurrentLibrary(response)
+      : activateLibrary(directory, response));
+  }
+  const directory = await resolveActiveLibraryRename();
+  const sessionId = activeLibrarySessionId;
+  const revision = activeLibraryIdentity.revision;
+  const state = await readLibraryState(directory);
+  if (sessionId !== activeLibrarySessionId) throw new Error("资源库已切换，请重试。");
+  return { directory, sessionId, revision, state };
+}
+
+function openLibrary(directory, response) {
+  return queueLibraryOperation(() => activateLibrary(directory, response));
 }
 
 async function revealLibrary(directory) {
@@ -1419,7 +1488,7 @@ async function revealLibrary(directory) {
   return { directory: target };
 }
 
-async function pickAndOpenLibrary() {
+async function pickAndOpenLibrary(response) {
   await fs.mkdir(morrowDataRoot, { recursive: true });
   const escapedRoot = morrowDataRoot.replaceAll("\\", "\\\\").replaceAll('"', '\\"');
   const script = [
@@ -1433,7 +1502,7 @@ async function pickAndOpenLibrary() {
     });
     const directory = String(stdout || "").trim().replace(/\/$/, "");
     if (!directory) return { cancelled: true };
-    return openLibrary(directory);
+    return openLibrary(directory, response);
   } catch (error) {
     const message = `${error?.stderr || ""} ${error?.message || ""}`;
     if (message.includes("-128") || message.toLowerCase().includes("user canceled")) return { cancelled: true };
@@ -1493,16 +1562,20 @@ async function saveLibraryState(state, expectedRevision, baseState) {
   });
 }
 
+function queueLibraryOperation(action) {
+  const queued = librarySaveQueue.then(action);
+  librarySaveQueue = queued.catch(() => {});
+  return queued;
+}
+
 function enqueueLibrarySave(state, sessionId, expectedRevision, baseState) {
   const targetDirectory = activeLibraryDirectory;
   const targetSessionId = activeLibrarySessionId;
   if (!sessionId || sessionId !== targetSessionId) throw new Error("Library 已切换，这次旧会话保存已取消");
-  const queued = librarySaveQueue.then(async () => {
+  return queueLibraryOperation(async () => {
     if (activeLibraryDirectory !== targetDirectory || activeLibrarySessionId !== targetSessionId) throw new Error("Library 已切换，这次旧会话保存已取消");
     return saveLibraryState(state, expectedRevision, baseState);
   });
-  librarySaveQueue = queued.catch(() => {});
-  return queued;
 }
 
 async function tryOpenPublishMaterialsForSidebar() {
@@ -1546,7 +1619,7 @@ async function tryOpenPublishMaterialsForSidebar() {
 
 function schedulePublishMaterialsFinderEffects(directory, imagePaths, reveal) {
   return scheduleDetachedTask(async () => {
-    await tryOpenPublishMaterialsForSidebar();
+    if (directory === publishMaterialsDirectory()) await tryOpenPublishMaterialsForSidebar();
     if (!reveal || process.platform !== "darwin") return;
     if (imagePaths.length) {
       const script = `tell application "Finder"\nactivate\nset imageFiles to {}\n${imagePaths.map((filePath) => `set end of imageFiles to POSIX file ${JSON.stringify(filePath)} as alias`).join("\n")}\nreveal imageFiles\nend tell`;
@@ -1630,105 +1703,117 @@ async function exportWatermarkedImages(payload = {}) {
 }
 
 async function replacePublishStaging(payload = {}, reveal = false, onProgress = async () => {}) {
-  const requestStartedAt = performance.now();
-  if (!String(payload.text || "").trim() && !(payload.images || []).length) {
-    throw new Error("请先添加图片或填写配文，再发布归集");
+  if (payload.destination === "iphone") {
+    return prepareIphoneBatch(() => collectPublishOriginals(payload, reveal, onProgress));
   }
+  return collectPublishOriginals(payload, reveal, onProgress);
+}
+
+async function collectPublishOriginals(payload, reveal, onProgress) {
+  const requestStartedAt = performance.now();
   const images = Array.isArray(payload.images) ? payload.images : [];
+  const iphone = payload.destination === "iphone";
+  if (iphone && !images.length) throw new Error("请先添加要投送的照片");
+  if (!String(payload.text || "").trim() && !images.length) throw new Error("请先添加图片或填写配文，再发布归集");
+  if (images.length > 9) throw new Error("一次最多归集 9 张照片");
   const imageCount = images.length;
   const progressTotal = imageCount + 2;
-  const exportOptions = normalizeMorrowExportOptions(payload.exportOptions);
   const stageTimings = { sourceMs: 0, transformMs: 0, writeMs: 0 };
+  const watermark = watermarkSchema.normalizeWatermark(payload.watermark || {});
+  const applyWatermark = watermark.enabled && watermark.opacity > 0 && watermarkSchema.hasWatermarkContent(watermark);
   await onProgress({ current: 0, total: progressTotal, message: "正在启动发布归集" });
 
   const ensureStartedAt = performance.now();
-  await ensurePublishCollectionContext();
+  const libraryDirectory = await ensurePublishCollectionContext();
   const ensureMs = performance.now() - ensureStartedAt;
   const stagingRoot = path.join(morrowDataRoot, ".runtime", "publish-staging");
-  const directory = path.join(stagingRoot, "current");
-  const materialsDirectory = publishMaterialsDirectory();
-  await onProgress({ current: 0, total: progressTotal, message: "正在归集发布素材" });
-
+  const directory = path.join(stagingRoot, iphone ? "iphone" : "current");
+  const materialsDirectory = iphone ? path.join(morrowDataRoot, "iPhone 发布文件夹") : publishMaterialsDirectory();
+  const annotationMap = payload.metadata?.mediaAnnotations?.byMediaId || payload.metadata?.mediaAnnotations || {};
+  const unlinked = [];
+  const masked = [];
+  for (const [index, value] of images.entries()) {
+    const key = stableMediaIdentity(value, index, payload.assetId || payload.postId || "asset");
+    const privacy = annotationMap[key]?.privacy;
+    if (privacy?.enabled !== false && privacy?.regions?.length) masked.push(index + 1);
+    const src = typeof value === "string" ? value : value?.src || value?.thumbSrc || "";
+    // In structured Libraries these URLs always refer to derived posters or
+    // reduced masters. Even an apparently full-size JPEG cannot prove identity.
+    if (!value?.original && (isPublishLivePhoto(value) || (isStructuredLibrary(libraryDirectory)
+      && !src.startsWith("/api/morrow/video/")))) unlinked.push(index + 1);
+  }
+  if (masked.length) {
+    throw new Error(`第 ${masked.join("、")} 张${masked.length === 1 && isPublishLivePhoto(images[masked[0] - 1]) ? " Live 照片" : "图片"}已启用隐私打码。原件会暴露未打码画面，请换成已打码的文件后再归集。`);
+  }
+  if (unlinked.length) {
+    throw new Error(`第 ${unlinked.join("、")} 张缺少原图或 Live 原包，请将原件拖回对应图片位置，再重新归集。上次的文件已保留。`);
+  }
+  await onProgress({ current: 0, total: progressTotal, message: applyWatermark ? "正在为照片和 Live 封面添加水印" : "正在归集发布素材" });
   const preparedAt = new Date().toISOString();
+  // Resolve once per batch. The poster alone cannot distinguish two packages.
+  const resolveOriginal = images.some(image => image?.original)
+    ? await (await import("../modules/creation-studio/host/creation-host.mjs")).createPublishOriginalResolver(libraryDirectory)
+    : null;
   const prepared = await preparePublishMaterialsDirectory({
     targetDirectory: materialsDirectory,
     images,
-    concurrency: 3,
+    concurrency: applyWatermark ? 2 : 3,
     processImage: async ({ image: imageValue, index, nextDirectory }) => {
-      const sourceStartedAt = performance.now();
-      const image = await readImageSource(imageValue);
-      const sourceBytes = await imageSourceByteLength(image);
-      stageTimings.sourceMs += performance.now() - sourceStartedAt;
-      const annotationMap = payload.metadata?.mediaAnnotations?.byMediaId || payload.metadata?.mediaAnnotations || {};
-      const mediaId = stableMediaIdentity(imageValue, index, payload.assetId || payload.postId || "asset");
-      const annotation = annotationMap[mediaId] || null;
-      const hasPrivacy = Boolean(
-        annotation?.privacy?.enabled !== false
-        && Array.isArray(annotation?.privacy?.regions)
-        && annotation.privacy.regions.length,
-      );
-      const hasText = Boolean(annotation?.textVisible !== false && annotation?.text?.some((item) => String(item?.text || "").trim()));
-      const requiresTransform = morrowPublishedImageRequiresTransform(image.extension, payload.watermark, {
-        resolveImagePath: resolveWatermarkImagePath,
-        temporaryRoot: localPublishWatermarkRuntimeDirectory,
-        ...exportOptions,
-        quality: exportOptions.compressionMode === "size" ? 100 : exportOptions.quality,
-        maxOutputBytes: exportOptions.compressionMode === "quality" ? sourceBytes : 0,
-      }) || hasPrivacy || hasText;
+      const live = isPublishLivePhoto(imageValue);
+      try {
+        const sourceStartedAt = performance.now();
+        const src = typeof imageValue === "string" ? imageValue : imageValue?.src;
+        const video = String(src).match(/^\/api\/morrow\/video\/([a-f0-9]{64})\.(mp4|mov|m4v|webm|ogv)$/i);
+        const original = imageValue?.original ? await resolveOriginal(imageValue) : null;
+        const image = original || (video
+          ? { filePath: libraryPath("videos", video[1] + "." + video[2]), extension: "." + video[2] }
+          : await readImageSource(imageValue));
+        const extension = String(image.extension || "").toLowerCase();
+        if (!/^\.(jpe?g|jpe|png|webp|gif|tiff?|heic|heif|avif|bmp|livp|libp)$/.test(extension) && !video) {
+          throw new Error("不支持此原件格式，请重新选择原件");
+        }
+        if (live !== /^\.(livp|libp)$/.test(extension)) throw new Error("来源格式不匹配，请重新关联原件");
+        const sourceBytes = original?.bytes || await imageSourceByteLength(image);
+        const stem = String(index + 1).padStart(2, "0");
+        const sourcePath = path.join(nextDirectory, stem + extension);
+        stageTimings.sourceMs += performance.now() - sourceStartedAt;
 
-      if (!requiresTransform) {
-        const sourceOriginal = imageValue?.livePhoto ? await (await import("../modules/creation-studio/host/creation-host.mjs")).resolveCreationOriginal(imageValue) : null;
-        const outputExtension = String(sourceOriginal?.extension || image.extension || ".jpg").toLowerCase();
-        const fileName = `${String(index + 1).padStart(2, "0")}${outputExtension}`;
-        const outputPath = path.join(nextDirectory, fileName);
         const writeStartedAt = performance.now();
-        if (sourceOriginal?.filePath) await fs.copyFile(sourceOriginal.filePath, outputPath);
-        else if (image.filePath) await fs.copyFile(image.filePath, outputPath);
-        else await fs.writeFile(outputPath, image.buffer);
+        if (image.filePath) await fs.copyFile(image.filePath, sourcePath, fs.constants.COPYFILE_EXCL);
+        else await fs.writeFile(sourcePath, image.buffer, { flag: "wx" });
+        const copied = await fingerprintLibraryFile(sourcePath);
+        const digest = original?.sha256 || video?.[1] || (image.storedFile || "").match(/^([a-f0-9]{64})\./)?.[1];
+        if (!sourceBytes || copied.bytes !== sourceBytes || (digest && copied.sha256 !== digest)) {
+          throw new Error("原件内容校验失败，请重新关联原图或 Live 原包");
+        }
         stageTimings.writeMs += performance.now() - writeStartedAt;
-        return {
-          fileName,
-          sourceBytes: sourceOriginal?.bytes || sourceBytes,
-          outputBytes: sourceOriginal?.bytes || sourceBytes,
-          transformed: false,
-          width: 0,
-          height: 0,
-        };
+        // Both destinations use the same full-resolution image and preview
+        // preset. Only movie streams bypass the active watermark.
+        let marked;
+        if (applyWatermark && !video) {
+          const started = performance.now();
+          marked = await watermarkStagedPhoto(sourcePath, watermark, {
+            resolveImagePath: source => resolveWatermarkImagePath(source, libraryDirectory),
+            temporaryRoot: path.join(stagingRoot, "watermarks"),
+          });
+          stageTimings.transformMs += performance.now() - started;
+        }
+        const bundleStarted = performance.now();
+        let fileName = stem + extension;
+        if (iphone && live) {
+          fileName = stem + ".pvt";
+          await writeIphoneLivePackage(sourcePath, path.join(nextDirectory, fileName));
+          await fs.unlink(sourcePath);
+        }
+        stageTimings.writeMs += performance.now() - bundleStarted;
+        return { fileName, sourceBytes, outputBytes: marked?.outputBytes ?? copied.bytes, transformed: Boolean(marked),
+          width: marked?.width ?? 0, height: marked?.height ?? 0 };
+      } catch (error) {
+        const label = live ? " Live 照片原包" : "原图";
+        throw new Error(`第 ${index + 1} 张${label}归集失败：${error.message}`, { cause: error });
       }
-
-      const sourceBuffer = await imageSourceBuffer(image);
-      const transformStartedAt = performance.now();
-      const privacyRendered = hasPrivacy || hasText
-        ? await renderMediaAnnotationBuffer(sourceBuffer, annotation)
-        : { buffer: sourceBuffer };
-      const rendered = await prepareMorrowPublishedImage(privacyRendered.buffer, hasPrivacy || hasText ? ".png" : image.extension, payload.watermark, {
-        resolveImagePath: resolveWatermarkImagePath,
-        temporaryRoot: localPublishWatermarkRuntimeDirectory,
-        ...exportOptions,
-        quality: exportOptions.compressionMode === "size" ? 100 : exportOptions.quality,
-        maxOutputBytes: exportOptions.compressionMode === "quality" ? sourceBytes : 0,
-        forceFormat: hasPrivacy || hasText ? true : undefined,
-      });
-      stageTimings.transformMs += performance.now() - transformStartedAt;
-      const limitBytes = exportOptions.compressionMode === "size"
-        ? Math.floor(exportOptions.maxFileSizeMb * 1_000_000)
-        : 0;
-      if (limitBytes && rendered.buffer.length > limitBytes) {
-        throw new Error(`图片 ${index + 1} 导出结果超过 ${exportOptions.maxFileSizeMb} MB 上限`);
-      }
-      const renderedFileName = `${String(index + 1).padStart(2, "0")}${rendered.extension}`;
-      const writeStartedAt = performance.now();
-      await fs.writeFile(path.join(nextDirectory, renderedFileName), rendered.buffer);
-      stageTimings.writeMs += performance.now() - writeStartedAt;
-      return {
-        fileName: renderedFileName,
-        sourceBytes,
-        outputBytes: rendered.buffer.length,
-        transformed: rendered.transformed,
-        width: Number(rendered.metadata?.width || 0),
-        height: Number(rendered.metadata?.height || 0),
-      };
     },
+    writeAncillaryFiles: iphone ? validateIphoneBatch : undefined,
     onImageComplete: async ({ completed }) => {
       await onProgress({
         current: completed,
@@ -1754,11 +1839,10 @@ async function replacePublishStaging(payload = {}, reveal = false, onProgress = 
       await Promise.all([
         fs.writeFile(path.join(nextDirectory, "文案.txt"), String(payload.text || ""), "utf8"),
         fs.writeFile(path.join(nextDirectory, "内容.json"), JSON.stringify({
-          ...payload,
-          images: undefined,
+          postId: payload.postId, date: payload.date, text: payload.text, metadata: payload.metadata,
           preparedAt,
           imageFiles: imageOutputs.map((output) => output.fileName),
-          exportOptions,
+          destination: iphone ? "iphone" : "originals",
           imageOutputs,
         }, null, 2), "utf8"),
       ]);
@@ -1769,7 +1853,7 @@ async function replacePublishStaging(payload = {}, reveal = false, onProgress = 
   const metadataMs = performance.now() - metadataStartedAt;
 
   await onProgress({ current: imageCount + 1, total: progressTotal, message: "正在完成发布素材" });
-  const finder = schedulePublishMaterialsFinderEffects(materialsDirectory, imagePaths, reveal);
+  const finder = iphone && payload.desktopShare ? { scheduled: false } : schedulePublishMaterialsFinderEffects(materialsDirectory, imagePaths, reveal);
   const timings = {
     ...prepared.timings,
     sourceMs: Math.round(stageTimings.sourceMs * 100) / 100,
@@ -1785,7 +1869,7 @@ async function replacePublishStaging(payload = {}, reveal = false, onProgress = 
     maxConcurrency: prepared.maxConcurrency,
     timings,
   });
-  await onProgress({ current: progressTotal, total: progressTotal, message: "发布素材准备完成" });
+  await onProgress({ current: progressTotal, total: progressTotal, message: iphone ? "iPhone 投送文件已准备好" : "发布素材准备完成" });
   return {
     directory,
     materialsDirectory,
@@ -1889,7 +1973,6 @@ async function readSystemFontCatalog() {
 export function warmMorrowHost() {
   return Promise.allSettled([
     ensureNativeImagePicker(),
-    ensureLibrary(),
   ]);
 }
 
@@ -1957,17 +2040,19 @@ export function createMorrowApiMiddleware({ licenseService: injectedLicenseServi
           }
           if (request.method === "GET" && pathname === "/api/morrow/fonts") return sendJson(response, 200, { fonts: await readSystemFontCatalog() });
           if (request.method === "GET" && pathname === "/api/morrow/library") {
-            await ensureLibrary();
-            return sendJson(response, 200, activeLibraryResponse(await readLibraryState()));
+            return sendJson(response, 200, await readCurrentLibrary(response));
           }
           if (request.method === "GET" && pathname === "/api/morrow/libraries") {
             const libraries = await listLibraries();
-            return sendJson(response, 200, { root: morrowDataRoot, active: activeLibraryDirectory, libraries });
+            return sendJson(response, 200, { root: morrowDataRoot, active: activeLibraryDirectory, sessionId: activeLibraryLoaded ? activeLibrarySessionId : "", libraries });
           }
-          if (request.method === "POST" && pathname === "/api/morrow/library-create") return sendJson(response, 200, await createLibrary((await readJsonRequest(request)).name));
-          if (request.method === "POST" && pathname === "/api/morrow/library-open") return sendJson(response, 200, await openLibrary((await readJsonRequest(request)).directory));
+          if (request.method === "POST" && pathname === "/api/morrow/library-create") {
+            const { name } = await readJsonRequest(request);
+            return sendJson(response, 200, await queueLibraryOperation(() => createLibrary(name)));
+          }
+          if (request.method === "POST" && pathname === "/api/morrow/library-open") return sendJson(response, 200, await openLibrary((await readJsonRequest(request)).directory, response));
           if (request.method === "POST" && pathname === "/api/morrow/library-reveal") return sendJson(response, 200, await revealLibrary((await readJsonRequest(request)).directory));
-          if (request.method === "POST" && pathname === "/api/morrow/library-pick-open") return sendJson(response, 200, await pickAndOpenLibrary());
+          if (request.method === "POST" && pathname === "/api/morrow/library-pick-open") return sendJson(response, 200, await pickAndOpenLibrary(response));
           if (request.method === "POST" && pathname === "/api/morrow/library-backup") return sendJson(response, 200, await createManualBackup());
           if (request.method === "POST" && pathname === "/api/morrow/library-save") {
             const payload = await readJsonRequest(request);

@@ -9,6 +9,12 @@ const desktopRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "
 const outputDirectory = path.join(desktopRoot, "native", "bin");
 const imagePickerSource = path.join(desktopRoot, "native", "morrow-image-picker.swift");
 const imagePickerOutput = path.join(outputDirectory, "morrow-image-picker");
+const iphoneShareSource = path.join(desktopRoot, "native", "morrow-iphone-share.swift");
+const iphoneShareOutput = path.join(outputDirectory, "morrow-iphone-share");
+const liveWatermarkSource = path.join(desktopRoot, "native", "morrow-live-watermark.swift");
+const liveWatermarkOutput = path.join(outputDirectory, "morrow-live-watermark");
+const deliveryInspectSource = path.join(desktopRoot, "native", "morrow-delivery-inspect.swift");
+const deliveryInspectOutput = path.join(outputDirectory, "morrow-delivery-inspect");
 const finderSidebarSource = path.join(desktopRoot, "native", "morrow-finder-sidebar.m");
 const finderSidebarOutput = path.join(outputDirectory, "morrow-finder-sidebar");
 
@@ -34,10 +40,10 @@ async function existingArm64ExecutableIsCurrent(source, output) {
   }
 }
 
-async function buildSwiftHelper() {
-  if (await existingArm64ExecutableIsCurrent(imagePickerSource, imagePickerOutput)) return "reused";
-  await execFileAsync("/usr/bin/swiftc", ["-O", "-target", "arm64-apple-macos12.0", imagePickerSource, "-o", imagePickerOutput]);
-  await fs.chmod(imagePickerOutput, 0o755);
+async function buildSwiftHelper(source, output) {
+  if (await existingArm64ExecutableIsCurrent(source, output)) return "reused";
+  await execFileAsync("/usr/bin/swiftc", ["-O", "-target", "arm64-apple-macos12.0", source, "-o", output]);
+  await fs.chmod(output, 0o755);
   return "built";
 }
 
@@ -51,6 +57,10 @@ async function buildObjcHelper() {
   return "built";
 }
 
-const imagePickerStatus = await buildSwiftHelper();
+const imagePickerStatus = await buildSwiftHelper(imagePickerSource, imagePickerOutput);
+const iphoneShareStatus = await buildSwiftHelper(iphoneShareSource, iphoneShareOutput);
+const liveWatermarkStatus = await buildSwiftHelper(liveWatermarkSource, liveWatermarkOutput);
+const deliveryInspectStatus = await buildSwiftHelper(deliveryInspectSource, deliveryInspectOutput);
+console.log(`Delivery inspector ready: ${deliveryInspectOutput} (${deliveryInspectStatus})`);
 const finderSidebarStatus = await buildObjcHelper();
-console.log(`Native helpers ready: ${imagePickerOutput} (${imagePickerStatus}), ${finderSidebarOutput} (${finderSidebarStatus})`);
+console.log(`Native helpers ready: ${imagePickerOutput} (${imagePickerStatus}), ${iphoneShareOutput} (${iphoneShareStatus}), ${liveWatermarkOutput} (${liveWatermarkStatus}), ${finderSidebarOutput} (${finderSidebarStatus})`);

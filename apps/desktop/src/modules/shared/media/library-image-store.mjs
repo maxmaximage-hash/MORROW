@@ -239,7 +239,7 @@ function isLikelyHeif(buffer) {
   return false;
 }
 
-async function normalizeHeifForSharp(sourceBuffer) {
+export async function normalizeHeifForSharp(sourceBuffer) {
   // Some iPhone HEIC files contain auxiliary image references that the
   // bundled libheif rejects. macOS ImageIO can decode those files and emits
   // a full-resolution JPEG that Sharp can then standardize normally.
@@ -377,8 +377,7 @@ async function originalFileExtension(buffer, sourceName) {
   return extensions[format];
 }
 
-/** Return only a verified, contained original; never fall back to a master. */
-async function fingerprintLibraryFile(filePath, shouldCancel) {
+export async function fingerprintLibraryFile(filePath, shouldCancel) {
   const hash = crypto.createHash("sha256");
   let bytes = 0;
   for await (const chunk of createReadStream(filePath)) {
@@ -390,6 +389,7 @@ async function fingerprintLibraryFile(filePath, shouldCancel) {
   return { sha256: hash.digest("hex"), bytes };
 }
 
+/** Return only a verified, contained original; never fall back to a master. */
 export async function resolveLibraryOriginalFile(libraryDirectory, original, { shouldCancel, realRoot: providedRealRoot, verifyContent = true } = {}) {
   const hash = String(original?.sha256 || "");
   const extension = String(original?.extension || "");

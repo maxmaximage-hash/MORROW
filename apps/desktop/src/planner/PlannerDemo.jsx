@@ -7,7 +7,7 @@ import { assetTrashPurgeAt, daysUntilAssetPurge, purgeExpiredAssetRecords } from
 import { normalizeProfileForPreview, ProfileAssetUploaders } from "../modules/shared/account-profile/index.jsx";
 import { createPublishStagingDescriptor } from "../modules/shared/asset-folder";
 import { mediaFileIndex } from "../modules/shared/media/media-file-index.mjs";
-import { activeWatermarkPreset, publishWatermarkPreset, WatermarkPreviewImage, watermarkExportOptions } from "../modules/private-domain/watermark/index.jsx";
+import { publishWatermarkPreset, WatermarkPreviewImage } from "../modules/private-domain/watermark/index.jsx";
 import { isMomentsImageFile, isMomentsMediaFile, isMomentsVideoFile, MomentsDateField, MomentsSelectField, readMomentsMediaFiles, reorderMomentsImages, replaceMomentsImage, validateMomentsContent } from "../modules/shared/moments-editor/index.jsx";
 import { momentsDragItemIds } from "../modules/shared/moments-editor/drag-identity.mjs";
 import { FittedPhonePreview, MomentsDetailPreview, MomentsPublishPreview, MomentsTimelinePreview, PhoneDeviceFrame } from "../modules/shared/moments-preview/index.jsx";
@@ -27,6 +27,7 @@ import {
   CellSignalHigh,
   ClockCounterClockwise,
   FolderOpen,
+  DeviceMobile,
   ImageSquare,
   MapPin,
   MagnifyingGlass,
@@ -615,17 +616,18 @@ async function plannerBridgeProgressRequest(path, payload, onProgress) {
   return result;
 }
 
-function publishStagingPayload(post, watermark) {
+function publishStagingPayload(post, destination, previewWatermark) {
   return {
     ...createPublishStagingDescriptor({
-    postId: post.id,
-    date: post.date,
+      postId: post.id,
+      date: post.date,
       text: post.text || "",
       images: post.images || [],
       metadata: { slot: normalizeSlotId(post.slot), contentType: normalizeContentType(post.contentType), status: post.status, mediaAnnotations: normalizeMediaAnnotationMap(post.mediaAnnotations, post.images || [], post.assetId || post.id || "asset") },
     }),
-    watermark: publishWatermarkPreset(watermark),
-    exportOptions: watermarkExportOptions(watermark),
+    destination,
+    watermark: previewWatermark,
+    desktopShare: destination === "iphone" && Boolean(window.morrowDesktop?.shareIphone),
   };
 }
 
@@ -1796,13 +1798,12 @@ function PublishManager({ days, posts, monthValue, selectedId, selectedDate, pla
   );
 }
 
-function PostPreview({ post, posts, onImageOpen, profile, theme = "light", onSelectPost, watermark, onWatermarkChange, onUpdate, onPublish, editable = true }) {
+function PostPreview({ post, posts, onImageOpen, profile, theme = "light", onSelectPost, watermark, previewWatermark, onWatermarkChange, onUpdate, onPublish, editable = true }) {
   const [mode, setMode] = useState("publish");
   const [showPrivacy, setShowPrivacy] = useState(true);
   const [publishAction, setPublishAction] = useState("");
   const [publishError, setPublishError] = useState("");
   const sensors = useMomentsMediaSensors();
-  const previewWatermark = useMemo(() => watermark?.previewEnabled ? activeWatermarkPreset(watermark) : null, [watermark]);
   const renderPreviewImage = useMemo(() => (props) => {
     const { key, image, ...imageProps } = props;
     return <PrivacyPreviewImage
@@ -1904,7 +1905,7 @@ function PostPreview({ post, posts, onImageOpen, profile, theme = "light", onSel
   );
 }
 
-function PostEditor({ post, posts, tags, templates, variant, onUpdate, onFlush, onNew, onDelete, onImageOpen, onPreparePublish, onSubmitPost, onToggleStatus, onCreateTag, onApplyTemplate, onSaveTemplate, onSaveAndSchedule, mode = "schedule", onClose, editorTitle = "朋友圈编辑页", locked = false, onDuplicateLocked, syncStatus = "saved", syncError = "" }) {
+function PostEditor({ post, posts, tags, templates, variant, previewWatermark, onUpdate, onFlush, onNew, onDelete, onImageOpen, onPreparePublish, onSubmitPost, onToggleStatus, onCreateTag, onApplyTemplate, onSaveTemplate, onSaveAndSchedule, mode = "schedule", onClose, editorTitle = "朋友圈编辑页", locked = false, onDuplicateLocked, syncStatus = "saved", syncError = "" }) {
   const tagPickerRef = useRef(null);
   const tagPickerPopupRef = useRef(null);
   const [publishAction, setPublishAction] = useState("");
@@ -1938,6 +1939,9 @@ function PostEditor({ post, posts, tags, templates, variant, onUpdate, onFlush, 
   const isPublishedLocked = mode !== "library" && isPublishedRecord;
   const isPublishedDateEditable = mode !== "library" && isPublishedSchedule;
   const validationError = contentValidationErrors(post)[0] || "";
+  const watermarkNote = previewWatermark
+    ? "普通照片和 Live 封面按预览加水印，视频和原声不变。"
+    : "按原件归集，不压缩、不加水印。";
   const deleteLabel = isPublishedLocked
     ? "已发布内容不可删除"
     : isSubmitted ? "删除这条内容" : "删除这条草稿";
@@ -2166,16 +2170,27 @@ function PostEditor({ post, posts, tags, templates, variant, onUpdate, onFlush, 
       setImagePickerBusy(false);
     }
   }
-  async function preparePublish() {
+  async function preparePublish(destination = "originals") {
     if (publishAction) return;
-    setPublishAction("prepare");
+    const iphone = destination === "iphone";
+    setPublishAction(iphone ? "iphone" : "prepare");
     setPrepareProgress({
       current: 0,
       total: Math.max(1, (post.images?.length || 0) + 3),
       message: "正在归集发布素材",
     });
     try {
-      await onPreparePublish(post.id, setPrepareProgress);
+      const result = await onPreparePublish(post.id, setPrepareProgress, destination);
+      if (iphone) {
+        const report = (message) => setPrepareProgress({ current: 1, total: 1, message });
+        if (window.morrowDesktop?.shareIphone) {
+          report("请在隔空投送中选择你的 iPhone");
+          const shared = await window.morrowDesktop.shareIphone(result.shareToken);
+          report(shared?.status === "shared" ? "隔空投送已完成" : "已取消隔空投送");
+        } else {
+          report("请在访达中选择共享 → 隔空投送");
+        }
+      }
     } catch (error) {
       setPrepareProgress((current) => ({
         current: current?.current || 0,
@@ -2436,10 +2451,16 @@ function PostEditor({ post, posts, tags, templates, variant, onUpdate, onFlush, 
           {isSubmitted && <p className="editor-submit-success" role="status">已提交：当前内容已进入时间轴；再次点击不会重复提交。</p>}
           {submitError && <p className="editor-validation-message" role="alert">{submitError}</p>}
           <p className="editor-auto-sync-note">编辑内容会自动同步到 Library；“提交”用于完成当前编辑状态。</p>
+          {!!post.images?.length && <p className="editor-auto-sync-note">{watermarkNote}发到 iPhone 相册请用隔空投送。</p>}
           <div className="editor-publish-actions">
-            <button className="editor-prepare-publish" onClick={preparePublish} disabled={Boolean(publishAction) || !variant.capabilities.assetFolder}>
+            <button className="editor-prepare-publish" title={post.images?.length ? watermarkNote : "归集文案"} onClick={() => preparePublish()} disabled={Boolean(publishAction) || !variant.capabilities.assetFolder}>
               <FolderOpen size={17} />{publishAction === "prepare" ? "归集中…" : "发布归集"}
             </button>
+            {!!post.images?.length && (
+              <button className="editor-prepare-publish editor-iphone-share" title={`${watermarkNote}Live 照片将以 Apple 实况照片包投送。`} onClick={() => preparePublish("iphone")} disabled={Boolean(publishAction) || !variant.capabilities.assetFolder}>
+                <DeviceMobile size={17} />{publishAction === "iphone" ? "投送中…" : "隔空投送"}
+              </button>
+            )}
           </div>
           {prepareProgress && (
             <div className={`editor-prepare-progress ${prepareProgress.error ? "is-error" : ""}`} role="status" aria-live="polite">
@@ -2534,6 +2555,7 @@ function PostEditor({ post, posts, tags, templates, variant, onUpdate, onFlush, 
 
 export function PlannerDemo({ profile, theme = "light", watermark, onWatermarkChange, page = "workbench", initialData, onDataChange, onCommitDataChange, onFlushDataChange, syncStatus = "saved", syncError = "", onPageChange, onCanonicalAssetSelect, onUpdateProfile, onUploadProfileImage, onRecropProfileImage, creationAssetRequest, onCreationAssetRequestConsumed }) {
   const today = toInputDate(new Date());
+  const previewWatermark = useMemo(() => publishWatermarkPreset(watermark), [watermark]);
   const normalizedInitialPosts = useMemo(() => {
     const saved = Array.isArray(initialData?.posts) ? initialData.posts : [];
     const events = Array.isArray(initialData?.publishEvents) ? initialData.publishEvents : [];
@@ -3220,9 +3242,9 @@ export function PlannerDemo({ profile, theme = "light", watermark, onWatermarkCh
     addPublishEvent("published", { ...nextPost, scheduleSnapshot: frozenSnapshot }, { assetId: nextPost.assetId });
     setSelectedId(id);
   }
-  async function prepareContentForPublishing(content, onProgress) {
+  async function prepareContentForPublishing(content, onProgress, destination = "originals") {
     assertValidContent(content, "发布归集");
-    const payload = publishStagingPayload(content, watermark);
+    const payload = publishStagingPayload(content, destination, previewWatermark);
     return startPublishCollectionRequest({
       request: () => onProgress
         ? plannerBridgeProgressRequest("publish-staging-open-progress", payload, onProgress)
@@ -3230,7 +3252,7 @@ export function PlannerDemo({ profile, theme = "light", watermark, onWatermarkCh
       copyText: () => copyTextToClipboardBestEffort(content.text),
     });
   }
-  async function preparePostForPublishing(id, onProgress) {
+  async function preparePostForPublishing(id, onProgress, destination) {
     const postRecord = posts.find((item) => item.id === id);
     if (!postRecord) throw new Error("这条内容已不存在，请刷新后重试");
     if (postRecord.assetId && deletedAssetIds.has(postRecord.assetId)) throw new Error("这条内容的根资产已在回收站，无法发布归集");
@@ -3238,7 +3260,7 @@ export function PlannerDemo({ profile, theme = "light", watermark, onWatermarkCh
     // unsubmitted drafts have no snapshot and must use their live editor data.
     const post = editablePostFromRecord(postRecord, assetById.get(postRecord.assetId));
     try {
-      return await prepareContentForPublishing(post, onProgress);
+      return await prepareContentForPublishing(post, onProgress, destination);
     } catch (error) {
       window.alert?.(error?.message || "发布暂存区暂时无法打开");
       throw error;
@@ -3309,9 +3331,9 @@ export function PlannerDemo({ profile, theme = "light", watermark, onWatermarkCh
     createPost(submittedPost.date, { visible: false });
     return submittedPost;
   }
-  async function openPostFolder(id, onProgress) {
+  async function openPostFolder(id, onProgress, destination) {
     const post = posts.find((item) => item.id === id);
-    const result = await preparePostForPublishing(id, onProgress);
+    const result = await preparePostForPublishing(id, onProgress, destination);
     if (post) addPublishEvent("prepared", post);
     return result;
   }
@@ -3588,8 +3610,8 @@ export function PlannerDemo({ profile, theme = "light", watermark, onWatermarkCh
   }
   const panels = {
     manager: <PublishManager days={days} posts={timelinePosts} monthValue={managerMonth} selectedId={timelinePosts.some((post) => post.id === selected?.id) ? selected.id : ""} selectedDate={selectedDate} planningEndDate={planningEndDate} onSelect={(id) => selectPost(id)} onNew={createPost} onDragStart={setDraggedId} onDrop={dropPost} onToggleStatus={togglePostStatus} onUnschedule={clearPostSchedule} onGoToday={goToToday} onDateSelect={selectDate} onMonthChange={changeManagerMonth} onExtendPlanning={extendPlanning} />,
-    preview: <PostPreview post={selected} posts={scheduledPosts} onImageOpen={openImageLightbox} profile={profile} theme={theme} watermark={watermark} onWatermarkChange={onWatermarkChange} onSelectPost={(id) => selectPost(id)} onUpdate={updatePost} onPublish={(id) => submitPost(id)} editable={Boolean(selected && selected.status !== "published" && selected.scheduleSnapshot?.status !== "published" && !(selected.assetId && lockedAssetIds.has(selected.assetId)))} />,
-    editor: <PostEditor post={selected} posts={posts} tags={tags} templates={templates} variant={privateDomainAppManifest.adapters.editor} onUpdate={updatePost} onFlush={onFlushDataChange} onNew={() => createPost()} onDelete={deleteSelectedPost} onImageOpen={openImageLightbox} onPreparePublish={openPostFolder} onSubmitPost={submitPost} onToggleStatus={togglePostStatus} onCreateTag={createTag} onApplyTemplate={applyTemplate} onSaveTemplate={saveTemplate} locked={Boolean(selected?.assetId && lockedAssetIds.has(selected.assetId))} onDuplicateLocked={() => duplicateLockedPostForEditing(selected?.id)} />,
+    preview: <PostPreview post={selected} posts={scheduledPosts} onImageOpen={openImageLightbox} profile={profile} theme={theme} watermark={watermark} previewWatermark={previewWatermark} onWatermarkChange={onWatermarkChange} onSelectPost={(id) => selectPost(id)} onUpdate={updatePost} onPublish={(id) => submitPost(id)} editable={Boolean(selected && selected.status !== "published" && selected.scheduleSnapshot?.status !== "published" && !(selected.assetId && lockedAssetIds.has(selected.assetId)))} />,
+    editor: <PostEditor post={selected} previewWatermark={previewWatermark} posts={posts} tags={tags} templates={templates} variant={privateDomainAppManifest.adapters.editor} onUpdate={updatePost} onFlush={onFlushDataChange} onNew={() => createPost()} onDelete={deleteSelectedPost} onImageOpen={openImageLightbox} onPreparePublish={openPostFolder} onSubmitPost={submitPost} onToggleStatus={togglePostStatus} onCreateTag={createTag} onApplyTemplate={applyTemplate} onSaveTemplate={saveTemplate} locked={Boolean(selected?.assetId && lockedAssetIds.has(selected.assetId))} onDuplicateLocked={() => duplicateLockedPostForEditing(selected?.id)} />,
   };
   return (
     <main className="morrow-product-shell" data-morrow-page={page}>

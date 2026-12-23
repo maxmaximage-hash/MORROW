@@ -76,6 +76,21 @@
 .is-export-capture .moments-live-photo-badge { display: none; }
 .image-preview-close { position: fixed; z-index: 2; top: 22px; right: 24px; width: 38px; height: 38px; display: grid; place-items: center; border-radius: 50%; color: #fff; background: rgba(255,255,255,.14); }
 .image-preview-close:hover { background: rgba(255,255,255,.24); }
+.image-preview-live-switch {
+  position: fixed; z-index: 2; top: 22px; left: 24px;
+  display: inline-flex; align-items: center; gap: 10px;
+  min-height: 38px; padding: 0 14px; border-radius: 999px;
+  border: 1px solid rgba(255,255,255,.22); background: rgba(28,28,28,.9);
+  color: #fff; font-size: 13px; cursor: pointer; white-space: nowrap;
+}
+.image-preview-live-switch:hover { background: #363636; border-color: rgba(255,255,255,.45); }
+.image-preview-live-switch:focus-visible { outline: 2px solid #e5c17c; outline-offset: 3px; }
+.image-preview-live-switch strong { font-size: 12px; letter-spacing: .06em; }
+.image-preview-live-switch .live-switch-track { display: flex; align-items: center; width: 34px; height: 20px; border-radius: 10px; background: #757575; }
+.image-preview-live-switch .live-switch-track::before { content: ""; width: 14px; height: 14px; margin-left: 3px; border-radius: 50%; background: white; }
+.image-preview-live-switch[aria-checked="true"] .live-switch-track { background: #dbb875; }
+.image-preview-live-switch[aria-checked="true"] .live-switch-track::before { transform: translateX(14px); background: #251b0d; }
+.image-preview-live-switch .live-switch-output { padding-left: 10px; border-left: 1px solid rgba(255,255,255,.25); }
 .image-preview-nav { position: fixed; z-index: 2; top: 50%; width: 54px; height: 72px; display: grid; place-items: center; transform: translateY(-50%); border: 0; border-radius: 12px; color: #fff; background: rgba(255,255,255,.16); cursor: pointer; }
 .image-preview-nav:hover:not(:disabled) { background: rgba(255,255,255,.28); }
 .image-preview-nav:disabled { opacity: .28; cursor: default; }

@@ -5,6 +5,7 @@ import { Worker, isMainThread, parentPort, workerData } from "node:worker_thread
 
 export const captionLibraryFileName = ".morrow-caption-library.json";
 const normalizeText = (text) => String(text).replace(/\r\n?/g, "\n").trim();
+const textDigest = (text) => crypto.createHash("sha256").update(normalizeText(text)).digest("hex");
 const failure = (message, statusCode = 400) => Object.assign(new Error(message), { statusCode });
 const hasOwn = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
 const nextUpdatedAt = (previous) => new Date(Math.max(Date.now(), Date.parse(previous) + 1)).toISOString();
@@ -24,6 +25,47 @@ function validateText(value) {
   return normalizeText(value);
 }
 
+function postCounts(posts) {
+  const counts = new Map();
+  for (const post of posts) {
+    if (typeof post?.text !== "string") continue;
+    const text = normalizeText(post.text);
+    if (text) counts.set(text, (counts.get(text) || 0) + 1);
+  }
+  return counts;
+}
+
+// Keep only a digest when the user removes or rewrites a library entry.
+// The original post may still exist and must not undo that decision.
+function excludeFromCollection(store, text) {
+  const digest = textDigest(text);
+  if (!store.excludedCaptionHashes.includes(digest)) store.excludedCaptionHashes.push(digest);
+}
+
+function collectMissing(store, counts) {
+  const known = new Set(store.entries.map((entry) => normalizeText(entry.text)));
+  const excluded = new Set(store.excludedCaptionHashes);
+  const now = new Date().toISOString();
+  const additions = [];
+  for (const [text, count] of counts) {
+    if (known.has(text) || excluded.has(textDigest(text))) continue;
+    additions.push({ id: crypto.randomUUID(), text, categoryId: "", usageCount: count, historyUsageCount: count, lastUsedAt: "", createdAt: now, updatedAt: now });
+  }
+  store.entries.unshift(...additions);
+  return additions.length;
+}
+
+async function previousExclusions(directory, store) {
+  // 5.40 saved an exact copy of the pre-counting library. If an entry was
+  // removed or rewritten since then, its old wording is not a missed import.
+  const name = store.usageHistory.backupFile;
+  if (!/^\.morrow-caption-library\.json\.history-v1-\d+-[\da-f-]+\.backup$/.test(name)) return;
+  const backup = await readStore(path.join(directory, name));
+  if (!backup || backup.initializedAt !== store.initializedAt) return;
+  const retained = new Set(store.entries.map((entry) => normalizeText(entry.text)));
+  for (const entry of backup.entries) if (!retained.has(normalizeText(entry.text))) excludeFromCollection(store, entry.text);
+}
+
 async function collectProjectCaptions(files) {
   const projects = new Map();
   for (const file of files) {
@@ -32,12 +74,7 @@ async function collectProjectCaptions(files) {
     catch { throw new Error(`无法读取项目「${path.basename(file)}」，首次文案汇总与历史引用统计尚未完成，请修复项目后重试`); }
     if (!project?.projectId) continue;
     if (typeof project.projectId !== "string" || !Array.isArray(project.posts)) throw new Error(`项目「${path.basename(file)}」内容不完整，首次文案汇总与历史引用统计尚未完成`);
-    const counts = new Map();
-    for (const post of project.posts) {
-      if (typeof post?.text !== "string") continue;
-      const text = normalizeText(post.text);
-      if (text) counts.set(text, (counts.get(text) || 0) + 1);
-    }
+    const counts = postCounts(project.posts);
     const snapshot = { projectId: project.projectId, counts: [...counts].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0), postCount: project.posts.length, updatedAt: Date.parse(project.updatedAt) || 0, ambiguous: false };
     const previous = projects.get(project.projectId);
     // Copied project files are one project, not extra uses. A newer saved
@@ -127,23 +164,33 @@ async function readStore(filePath) {
     if (!validUsageEventId(eventId) || typeof event?.entryId !== "string" || !event.entryId || !Number.isFinite(Date.parse(event.usedAt))) throw failure("文案库引用记录无效，已停止写入", 500);
   }
   if (store.usageHistory !== undefined && (store.usageHistory?.version !== 1 || store.usageHistory.policy !== "saved-project-snapshot" || !Number.isFinite(Date.parse(store.usageHistory.completedAt)))) throw failure("文案库历史引用统计标记无效，已停止写入", 500);
-  return { ...store, categories, entries, usageEvents };
+  const excludedCaptionHashes = store.excludedCaptionHashes === undefined ? [] : store.excludedCaptionHashes;
+  if (!Array.isArray(excludedCaptionHashes) || excludedCaptionHashes.some((hash) => typeof hash !== "string" || !/^[a-f0-9]{64}$/.test(hash))) throw failure("文案库排除记录无效，已停止写入", 500);
+  return { ...store, categories, entries, usageEvents, excludedCaptionHashes };
 }
 
 export function createCaptionLibraryStore({ directory, listProjectFiles, withLock, writeJsonAtomic }) {
   const filePath = path.join(directory, captionLibraryFileName);
   const libraryId = crypto.createHash("sha256").update(path.resolve(directory)).digest("hex").slice(0, 24);
   const result = (store) => ({ libraryId, initializedAt: store.initializedAt, categories: store.categories, entries: store.entries });
+  let checkedProjects = false;
+  const pending = new Map();
+  let timer;
+  let collecting;
   async function initialize() {
     const existing = await readStore(filePath);
     if (existing?.usageHistory) return existing;
     const history = await collectInWorker(await listProjectFiles());
     const now = new Date().toISOString();
     const counts = new Map(history.counts);
-    const store = existing || { schemaVersion: 1, initializedAt: now, categories: [], usageEvents: {}, entries: history.counts.map(([text]) => ({ id: crypto.randomUUID(), text, categoryId: "", usageCount: 0, lastUsedAt: "", createdAt: now, updatedAt: now })) };
+    const store = existing || { schemaVersion: 1, initializedAt: now, categories: [], usageEvents: {}, excludedCaptionHashes: [], entries: history.counts.map(([text]) => ({ id: crypto.randomUUID(), text, categoryId: "", usageCount: 0, lastUsedAt: "", createdAt: now, updatedAt: now })) };
     const previousRecordedUsageCount = store.entries.reduce((total, entry) => total + entry.usageCount, 0);
     let backupFile = "";
     if (existing) {
+      // Pre-5.40 libraries have no deletion log. Preserve the exclusions of
+      // their original usage migration rather than restoring removed seeds.
+      const retained = new Set(store.entries.map((entry) => normalizeText(entry.text)));
+      for (const [text] of counts) if (!retained.has(text)) excludeFromCollection(store, text);
       // Preserve exact pre-migration bytes, including unknown fields, only
       // after every project has been read successfully. Never overwrite an
       // earlier recovery point or expose this backup as another project JSON.
@@ -166,7 +213,42 @@ export function createCaptionLibraryStore({ directory, listProjectFiles, withLoc
     }
     store.usageHistory = { version: 1, policy: "saved-project-snapshot", completedAt: now, projectCount: history.projectCount, postCount: history.postCount, sourceDigest: history.sourceDigest, matchedOccurrences, previousRecordedUsageCount, retainedEventCount: Object.keys(store.usageEvents).length, backupFile };
     await writeJsonAtomic(filePath, store);
+    checkedProjects = true;
     return store;
+  }
+
+  async function collectSaved() {
+    return withLock(filePath, async () => {
+      const batch = new Map(pending);
+      const store = await initialize();
+      if (!checkedProjects) {
+        // One reconciliation on first use per host covers older clients,
+        // existing 5.40–5.47 libraries and a quit during a pending autosave.
+        const history = await collectInWorker(await listProjectFiles());
+        const exclusions = store.excludedCaptionHashes.length;
+        await previousExclusions(directory, store);
+        if (collectMissing(store, history.counts) || store.excludedCaptionHashes.length !== exclusions) await writeJsonAtomic(filePath, store);
+        checkedProjects = true;
+      } else if (batch.size) {
+        const counts = new Map();
+        for (const saved of batch.values()) {
+          for (const [text, count] of saved) counts.set(text, (counts.get(text) || 0) + count);
+        }
+        if (collectMissing(store, counts)) await writeJsonAtomic(filePath, store);
+      }
+      for (const [id, saved] of batch) if (pending.get(id) === saved) pending.delete(id);
+      return store;
+    });
+  }
+
+  async function flushCollection() {
+    clearTimeout(timer);
+    if (collecting) {
+      const store = await collecting;
+      if (!pending.size) return store;
+    }
+    collecting ||= collectSaved().finally(() => { collecting = null; });
+    return collecting;
   }
   function assertLibrary(payload) {
     if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw failure("文案库请求内容无效");
@@ -192,7 +274,27 @@ export function createCaptionLibraryStore({ directory, listProjectFiles, withLoc
     if (store.categories.some((category) => category.id !== exceptId && category.name.toLocaleLowerCase() === name.toLocaleLowerCase())) throw failure("该分类名称已存在", 409);
   }
   return {
+    projectSaved(project) {
+      // Autosave writes at 400 ms. Replace earlier snapshots of the same
+      // project, never retain photos and never hold up the project save.
+      pending.set(project.projectId, postCounts(project.posts));
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        flushCollection().catch((error) => console.warn("[MORROW] 文案自动收录待重试", error.message));
+      }, 5000);
+      timer.unref();
+    },
     async list() {
+      if (!checkedProjects || pending.size) {
+        try { return result(await flushCollection()); }
+        catch (error) {
+          // A damaged project or a busy share must not disable an existing
+          // library. Don't mark the failed scan as complete.
+          const previous = await readStore(filePath);
+          if (!previous?.usageHistory) throw error;
+          return { ...result(previous), collectionError: error.message };
+        }
+      }
       const store = await readStore(filePath);
       return result(store?.usageHistory ? store : await withLock(filePath, initialize));
     },
@@ -222,7 +324,10 @@ export function createCaptionLibraryStore({ directory, listProjectFiles, withLoc
         const entry = findEntry(store, id, payload.expectedUpdatedAt);
         const categoryId = changesCategory ? validateCategoryId(store, payload.categoryId) : entry.categoryId;
         if (changesText && store.entries.some((item) => item.id !== id && normalizeText(item.text) === text)) throw failure("文案库中已存在相同内容，请保留其中一条", 409);
-        if (changesText) entry.text = text;
+        if (changesText && text !== normalizeText(entry.text)) {
+          excludeFromCollection(store, entry.text);
+          entry.text = text;
+        }
         entry.categoryId = categoryId;
         entry.updatedAt = nextUpdatedAt(entry.updatedAt);
         await writeJsonAtomic(filePath, store);
@@ -233,7 +338,8 @@ export function createCaptionLibraryStore({ directory, listProjectFiles, withLoc
       assertLibrary(payload);
       return withLock(filePath, async () => {
         const store = await initialize();
-        findEntry(store, id, payload.expectedUpdatedAt);
+        const entry = findEntry(store, id, payload.expectedUpdatedAt);
+        excludeFromCollection(store, entry.text);
         store.entries = store.entries.filter((entry) => entry.id !== id);
         await writeJsonAtomic(filePath, store);
         return { ok: true };

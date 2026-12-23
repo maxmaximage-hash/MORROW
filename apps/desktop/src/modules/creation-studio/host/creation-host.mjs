@@ -80,9 +80,9 @@ function enqueueProjectSave(filePath, task) {
   return next;
 }
 
-async function withProjectWriteLock(filePath, task, { waitMs = projectWriteLockWaitMs, busyMessage = "项目正在由另一台电脑保存，请稍后重试" } = {}) {
+async function withProjectWriteLock(filePath, task, { waitMs = projectWriteLockWaitMs, busyMessage = "项目正在由另一台电脑保存，请稍后重试", createParent = true } = {}) {
   const lockDirectory = `${path.resolve(filePath)}.morrow-save.lock`;
-  await fs.mkdir(path.dirname(lockDirectory), { recursive: true });
+  if (createParent) await fs.mkdir(path.dirname(lockDirectory), { recursive: true });
   const deadline = Date.now() + waitMs;
   while (true) {
     try {
@@ -795,9 +795,8 @@ async function resolveEagleOriginalFile(original, { shouldCancel } = {}) {
   return "";
 }
 
-async function deliveryOriginalResolver({ cacheOriginals = false, shouldCancel, verifyContent = true } = {}) {
-  if (!usesStructuredLibrary()) throw new Error("请先打开保存原图的 MORROW 资源库");
-  const libraryDirectory = activeStructuredLibraryDirectory;
+async function deliveryOriginalResolver({ libraryDirectory = activeStructuredLibraryDirectory, cacheOriginals = false, shouldCancel, verifyContent = true } = {}) {
+  if (!libraryDirectory) throw new Error("请先打开保存原图的 MORROW 资源库");
   const libraryRealRoot = await fs.realpath(libraryDirectory);
   const index = JSON.parse(await fs.readFile(path.join(libraryDirectory, "assets", "index.json"), "utf8").catch((error) => { if (error.code === "ENOENT") return '{"assets":{}}'; throw error; }));
   // This cache is scoped to one inspection, never to a later refresh. Binding
@@ -888,6 +887,12 @@ export async function inspectCreationOriginals({ images } = {}) {
   return { results };
 }
 
+// The publishing Host captures its own Library at the start of the batch.
+// It verifies the local copy, avoiding an extra read of the source on a NAS.
+export function createPublishOriginalResolver(libraryDirectory) {
+  return deliveryOriginalResolver({ libraryDirectory, cacheOriginals: true, verifyContent: false });
+}
+
 export async function resolveCreationOriginal(image) {
   await ensureCreationSettingsLoaded();
   return (await deliveryOriginalResolver({ verifyContent: true }))(image);
@@ -906,17 +911,32 @@ export function cancelCreationDeliveryBegin(requestId) {
   return { canceled: true };
 }
 
-export async function beginCreationDelivery({ project, destination, requestId, selectedFolders }) {
+export async function deliveryContext(projectId, preferredPath = "", required = false) {
+  await ensureCreationSettingsLoaded();
+  const library = activeStructuredLibraryDirectory || projectLibraryDirectory;
+  const categories = projectId ? await readProjectCategories() : null;
+  const categoryName = categories?.categories.find(item => item.id === categories.assignments[projectId])?.name || "";
+  const file = (required || categoryName) && projectId ? await findProjectFile(projectId, preferredPath) : null;
+  if (required && !file) throw new Error("请先在当前资源库保存项目，再进行自动交付");
+  const summary = file ? await readProjectSummary(file) : null;
+  if (library !== (activeStructuredLibraryDirectory || projectLibraryDirectory)) throw new Error("资源库已切换，请重新打开项目");
+  const revision = file && required ? (await projectFileFingerprint(file)).expectedHash : "";
+  return { dataRoot: morrowDataRoot, library, projectId, revision, categoryName, customer: summary?.projectName?.trim().normalize("NFC") || "" };
+}
+
+export async function beginCreationDelivery({ project, destination, requestId, selectedFolders, baiduCompatible, automatic }) {
   await ensureCreationSettingsLoaded();
   validateProjectSnapshot(project);
   const token = String(requestId || "").trim();
   const shouldCancel = () => Boolean(token && canceledDeliveryBeginRequests.has(token));
   try {
     if (shouldCancel()) throw new Error("交付输出已取消");
-    return beginMomentsDelivery({
+    return await beginMomentsDelivery({
       project,
       destination,
+      automatic,
       selectedFolders,
+      baiduCompatible: baiduCompatible === true,
       resolveOriginal: await deliveryOriginalResolver({ cacheOriginals: true, shouldCancel, verifyContent: false }),
       shouldCancel,
       verifySourceContent: false,
@@ -1025,6 +1045,23 @@ async function listProjectJsonFiles(rootDirectory = projectLibraryDirectory) {
   return files;
 }
 
+// Capture both roots together. A pending save belongs to this Library even
+// when the user switches to a different one before its timer runs.
+const captionStores = new Map();
+function currentCaptionStore() {
+  const directory = activeCaptionLibraryDirectory;
+  const projects = projectLibraryDirectory;
+  if (!directory) return null;
+  const key = JSON.stringify([directory, projects]);
+  if (!captionStores.has(key)) captionStores.set(key, createCaptionLibraryStore({
+    directory,
+    listProjectFiles: () => listProjectJsonFiles(projects),
+    withLock: (filePath, task) => withProjectWriteLock(filePath, task, { createParent: false, waitMs: 5000, busyMessage: "文案库正在更新或首次汇总，请稍后重试" }),
+    writeJsonAtomic,
+  }));
+  return captionStores.get(key);
+}
+
 function safeProjectName(value) {
   return String(value || "未命名项目").replace(/[\\/:*?"<>|]/g, "-").trim() || "未命名项目";
 }
@@ -1057,6 +1094,7 @@ async function projectNameIsAvailable(projectName) {
 }
 
 async function duplicateManagedProject(projectId, preferredPath, projectName) {
+  const captions = currentCaptionStore();
   if (typeof projectId !== "string" || !projectId) throw new Error("项目 ID 无效");
   const nextName = validateDuplicateProjectName(projectName);
   if (!await projectNameIsAvailable(nextName)) throw new Error("该项目名称已存在，请重新命名");
@@ -1087,6 +1125,7 @@ async function duplicateManagedProject(projectId, preferredPath, projectName) {
   const savedProject = { ...canonicalProject, updatedAt: now };
   await writeJsonAtomic(filePath, savedProject);
   if (sourceCategoryId) await assignProjectCategory(savedProject.projectId, sourceCategoryId);
+  captions?.projectSaved(savedProject);
   return {
     projectId: savedProject.projectId,
     sourceProjectId: projectId,
@@ -1113,6 +1152,7 @@ function clonePostForProjectCopy(post) {
 }
 
 async function copyPostToManagedProject({ sourceProjectId, sourceFilePath = "", postId, targetProjectId, targetFilePath = "" } = {}) {
+  const captions = currentCaptionStore();
   if (typeof sourceProjectId !== "string" || !sourceProjectId) throw new Error("源项目 ID 无效");
   if (typeof targetProjectId !== "string" || !targetProjectId) throw new Error("目标项目 ID 无效");
   if (sourceProjectId === targetProjectId) throw new Error("目标项目必须是其他项目");
@@ -1167,6 +1207,7 @@ async function copyPostToManagedProject({ sourceProjectId, sourceFilePath = "", 
     return { savedProject, fingerprint };
   });
 
+  captions?.projectSaved(result.savedProject);
   return {
     sourceProjectId,
     sourcePostId: postId,
@@ -2012,18 +2053,10 @@ async function handleMomentsApi(request, response) {
     return;
   }
   await ensureCreationSettingsLoaded();
-  const captionDirectory = activeCaptionLibraryDirectory;
-  const captionProjectsDirectory = projectLibraryDirectory;
+  const captions = currentCaptionStore();
   await fs.mkdir(projectLibraryDirectory, { recursive: true });
   if (pathname === "/api/morrow/creation/caption-library" || pathname.startsWith("/api/morrow/creation/caption-library/")) {
-    // Capture the active paths before awaiting so a simultaneous Library switch
-    // cannot seed or write captions into another Library midway through a call.
-    const captions = createCaptionLibraryStore({
-      directory: captionDirectory,
-      listProjectFiles: () => listProjectJsonFiles(captionProjectsDirectory),
-      withLock: (filePath, task) => withProjectWriteLock(filePath, task, { waitMs: 5000, busyMessage: "文案库正在更新或首次汇总，请稍后重试" }),
-      writeJsonAtomic,
-    });
+    if (!captions) return sendJson(response, 409, { error: "请先打开有效的 Library" });
     const id = pathname.slice("/api/morrow/creation/caption-library/".length);
     const categoryId = id.startsWith("categories/") ? id.slice("categories/".length) : "";
     const usageId = id.endsWith("/usage") ? id.slice(0, -"/usage".length) : "";
@@ -2356,6 +2389,7 @@ async function handleMomentsApi(request, response) {
     // persistence/asset normalization regressions and gives the renderer the
     // exact snapshot that a subsequent project switch will load.
     const persistedProject = await loadProjectForDesktop(filePath);
+    captions?.projectSaved(persistedProject);
     sendJson(response, 200, {
       projectId: project.projectId,
       updatedAt: result.savedProject.updatedAt,

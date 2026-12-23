@@ -5,6 +5,7 @@ const path = require("node:path");
 const { createHash } = require("node:crypto");
 const { app, BrowserWindow, dialog, ipcMain } = require("electron");
 const sharp = require("sharp");
+const { isolatedDelivery } = require("./lib/isolated-delivery.cjs");
 
 const sourceRoot = path.resolve(__dirname, "..");
 const evidenceRoot = process.env.MORROW_ORIGINAL_STATUS_QA_DIR || path.resolve(sourceRoot, "../../data/qa/20261122-original-markers");
@@ -13,6 +14,9 @@ const sandbox = fs.mkdtempSync(path.join(evidenceRoot, "e2e-"));
 const dataRoot = path.join(sandbox, "data");
 fs.mkdirSync(dataRoot, { recursive: true });
 process.env.MORROW_DATA_ROOT = dataRoot;
+// Keep font antialiasing and rasterization deterministic when comparing the
+// same view across captures. Do not ignore or mask any differing channels.
+app.disableHardwareAcceleration();
 app.setPath("userData", path.join(sandbox, "electron-profile"));
 fs.mkdirSync(path.join(sandbox, "downloads"));
 app.setPath("downloads", path.join(sandbox, "downloads"));
@@ -90,7 +94,7 @@ async function run() {
     assert.ok(path.resolve(library.directory).startsWith(dataRoot+path.sep));
     evidence.library=library.directory;
     const sourceDirectory=path.join(sandbox,'source-originals');await fsp.mkdir(sourceDirectory);
-    const destination=path.join(sandbox,'deliveries');await fsp.mkdir(destination);
+    const delivery=await isolatedDelivery(sandbox,request);
     const sources=[];
     for(let i=0;i<6;i++){
       const color=['#319fbc','#8eb163','#bdab52','#8758ae','#537bd1','#cf783d'][i];
@@ -104,16 +108,20 @@ async function run() {
     const {images}=await request('creation/import-project-images',{filePaths:sources.map(s=>s.filePath)});
     const selected=i=>({...images[i],id:`status-image-${i}`});
     const imageList=[0,1,2,3,4].map(selected);delete imageList[1].original;
-    // A source record that points at a genuinely absent archived file must be
-    // red too. The external original remains available for a real relink.
+    // Both the archived copy and its original path must be missing. Keep
+    // the same synthetic bytes under a new name for the native relink test.
     await fsp.unlink(path.join(library.directory,imageList[3].original.ref));
-    const project={schemaVersion:8,projectId:'original-marker-project-a',projectName:'原图标记项目甲',createdAt:new Date().toISOString(),theme:'light',profile:{nickname:'原图标记项目甲',avatar:images[0].src,cover:images[4].src,signature:'红框只辅助检查'},posts:[
+    const relocated=path.join(sourceDirectory,'relocated'+sources[3].extension);
+    await fsp.rename(sources[3].filePath,relocated);
+    sources[3].filePath=relocated;
+    const project={schemaVersion:8,projectId:'original-marker-project-a',projectName:'测试甲',createdAt:new Date().toISOString(),theme:'light',profile:{nickname:'测试甲',avatar:images[0].src,cover:images[4].src,avatarOriginalAsset:images[0],coverOriginalAsset:images[4],signature:'红框只辅助检查'},posts:[
       {id:'post-new',datetime:'2026-11-20T10:00:00',manualOrder:0,text:'第二组：中间图没有来源记录',images:imageList.slice(0,3),location:'杭州',visibility:'公开',layoutMode:'standard',likes:[],comments:[]},
       {id:'post-old',datetime:'2026-11-10T10:00:00',manualOrder:1,text:'第一组：左图归档文件缺失',images:imageList.slice(3),location:'杭州',visibility:'公开',layoutMode:'standard',likes:[],comments:[]}
     ]};
     const saved=await request('creation/save-project',{project});
-    const other={...project,projectId:'original-marker-project-b',projectName:'原图标记项目乙',posts:[{...project.posts[0],id:'post-other',text:'所有原图完整',images:[selected(0),selected(2)]}]};
+    const other={...project,projectId:'original-marker-project-b',projectName:'测试乙',posts:[{...project.posts[0],id:'post-other',text:'所有原图完整',images:[selected(0),selected(2)]}]};
     const savedOther=await request('creation/save-project',{project:other});
+    await delivery.prepare(project);
     let beforeFiles=[saved.filePath,savedOther.filePath].map(p=>({path:p,sha256:sha(fs.readFileSync(p))}));
     dialog.showOpenDialog=async(...args)=>{assert.ok(choices.length,'Unexpected native picker');return choices.shift();};
     ipcMain.handle=(channel,handler)=>originalHandle(channel,async(...args)=>{
@@ -132,7 +140,7 @@ async function run() {
     });
     window=new BrowserWindow({width:1680,height:1040,show:false,webPreferences:{preload:path.join(sourceRoot,'electron/preload.cjs'),contextIsolation:true,nodeIntegration:false,backgroundThrottling:false}});
     window.webContents.on('console-message',event=>{if((event.level==='error'||event.level>=3)&&!event.message.includes('favicon.ico'))evidence.consoleErrors.push(event.message);});
-    require('../electron/creation-desktop.cjs').registerCreationDesktopBridge({baseUrl,getMainWindow:()=>window,creationHost,requireValidLicense:()=>host.requireValidMorrowLicense(licenseService)});
+    require('../electron/creation-desktop.cjs').registerCreationDesktopBridge({baseUrl,deliveryServices:delivery.services,getMainWindow:()=>window,creationHost,requireValidLicense:()=>host.requireValidMorrowLicense(licenseService)});
     await window.loadURL(baseUrl+'scripts/fixtures/moments-delivery.html');
     await waitFor(window,"scope.querySelector('[aria-label=项目管理]')",'Simulator missing');
     const openProject=async(name,count)=>{
@@ -237,17 +245,31 @@ async function run() {
       choices.push({canceled:false,filePaths:[sources[3].filePath]});await click(window,'[data-testid=delivery-relink]');
       await waitFor(window,"scope.querySelector('.delivery-issue-list')?.innerText.includes('已关联原图')",'Relink failed');await ready(0);
       await click(window,'[aria-label=关闭交付输出结果]');
-      const deliver=async()=>{choices.push({canceled:false,filePaths:[destination]});await click(window,'[data-testid=delivery-export]');await waitFor(window,"scope.querySelector('[data-testid=delivery-result]')",'Delivery did not finish',150000);const status=await evaluate(window,"return {status:scope.querySelector('[data-testid=delivery-result]').dataset.status,text:scope.querySelector('[data-testid=delivery-result]').innerText};");assert.equal(status.status,'success',status.text);const output=evidence.operations.findLast(n=>n.operation==='deliveryFinish').result.directory;await click(window,'[aria-label=关闭交付输出结果]');return output;};
-      const on=await deliver();await setToggle(false);const off=await deliver();
-      const names=await fsp.readdir(path.join(on,'1-发布排版'));
+      assert.equal(delivery.uploads.length,0,'Missing originals must block sharing');
+      assert.deepEqual(await fsp.readdir(delivery.services.downloads),[]);
+      const deliver=async()=>{
+        const {directory}=await delivery.deliver({window,click,waitFor,evaluate,project});
+        assert.equal(directory,evidence.operations.findLast(n=>n.operation==='deliveryFinish').result.directory);
+        await click(window,'[aria-label=关闭交付文案]');
+        return directory;
+      };
+      const on=path.join(sandbox,'delivered-with-markers');
+      await fsp.rename(await deliver(),on);
+      await setToggle(false);
+      const off=await deliver();
+      const names=(await fsp.readdir(path.join(on,'1-发布排版'))).filter(name=>/\.jpe?g$|\.png$/i.test(name));
+      assert.equal(names.length,3);
       const comparisons=await compareExports(names.map(name=>({filePath:path.join(off,'1-发布排版',name)})),names.map(name=>({filePath:path.join(on,'1-发布排版',name)})),'Delivery');
-      for(const [folder,indices] of [['5-第一组',[3,4]],['6-第二组',[0,1,2]]])for(const [index,s]of indices.entries()){
+      for(const [folder,indices] of [['6-第一组',[3,4]],['7-第二组',[0,1,2]]])for(const [index,s]of indices.entries()){
         const group=folder.split('-')[1];assert.equal(sha(await fsp.readFile(path.join(on,folder,`${group}${index+1}${sources[s].extension}`))),sources[s].sha256);
       }
       await setToggle(true);await ready(0);await window.loadURL(baseUrl+'scripts/fixtures/moments-delivery.html');await waitFor(window,`scope.querySelector('${toggle}')?.getAttribute('aria-pressed')==='true'`,'Toggle preference not persisted');
       await openProject(project.projectName,2);await ready(0);await capture(window,'04-all-linked-after-reload.png');evidence.outputDirectory=on;
       return {originalCopies:5,allSourceHashesEqual:true,previews:comparisons,outputDirectory:on,toggleSurvivesReload:true};
     });
+    // Reloading also requests the status bar. Let that IPC complete before
+    // closing the isolated host so its response cannot race server shutdown.
+    await waitUntil(()=>evidence.operations.every(operation=>operation.completedAt),'Unfinished desktop operation after reload');
     assert.deepEqual(escaped,[]);assert.deepEqual(evidence.consoleErrors,[]);assert.equal(choices.length,0);evidence.ok=true;
   }catch(error){evidence.error=error.stack;if(window&&!window.isDestroyed()){await capture(window,'failure-window.png');evidence.failureUi=await evaluate(window,"return scope.querySelector('.creation-app')?.innerText||scope.textContent.slice(-15000);").catch(()=>null);}throw error;}
   finally {dialog.showOpenDialog=originalDialog;ipcMain.handle=originalHandle;if(window&&!window.isDestroyed())window.destroy();await server.close();await fsp.writeFile(path.join(sandbox,'results.json'),JSON.stringify(evidence,null,2));await fsp.writeFile(path.join(evidenceRoot,'latest-original-status.json'),JSON.stringify({sandbox,ok:Boolean(evidence.ok),outputDirectory:evidence.outputDirectory,results:evidence.results},null,2));}

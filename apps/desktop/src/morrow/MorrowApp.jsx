@@ -51,12 +51,12 @@ function MorrowGlobalNavigation({ area, page, creationWorkspace, onNavigate }) {
   );
 }
 
-function MorrowGlobalTools({ onOpenLibrary, onOpenPeople, onOpenCaptions }) {
+function MorrowGlobalTools({ onOpenLibrary, onOpenPeople, onOpenCaptions, libraryReady }) {
   return (
     <div className="header-actions morrow-global-tools" aria-label="MORROW 全局工具">
       <button type="button" onClick={onOpenLibrary}><Books size={17} />资源库</button>
-      <button type="button" onClick={onOpenPeople}><UsersThree size={17} />人物库</button>
-      <button type="button" onClick={onOpenCaptions}><PencilSimple size={17} />文案库</button>
+      <button type="button" disabled={!libraryReady} onClick={onOpenPeople}><UsersThree size={17} />人物库</button>
+      <button type="button" disabled={!libraryReady} onClick={onOpenCaptions}><PencilSimple size={17} />文案库</button>
     </div>
   );
 }
@@ -183,7 +183,7 @@ function assertPlannerCommitEcho(expectedPlanner, result, basePlanner = null) {
   }
 }
 
-function LibraryManager({ directory, libraries, busy, message, newName, onNewNameChange, onCreate, onOpen, onReveal, onPickOpen, onBackup, onRefresh, onClose }) {
+function LibraryManager({ directory, libraries, listing, busy, switching, message, newName, onNewNameChange, onCreate, onOpen, onReveal, onPickOpen, onBackup, onRefresh, onClose }) {
   const [createOpen, setCreateOpen] = useState(false);
 
   async function confirmCreate() {
@@ -195,35 +195,44 @@ function LibraryManager({ directory, libraries, busy, message, newName, onNewNam
     <div className="library-manager-backdrop" onClick={onClose}>
       <section className="library-manager-dialog" role="dialog" aria-modal="true" aria-label="MORROW Library 管理" onClick={(event) => event.stopPropagation()}>
         <header>
-          <div><span>MORROW LIBRARY</span><strong>资源库管理</strong><small title={directory}>{directory}</small></div>
+          <div><span>MORROW LIBRARY</span><strong>资源库管理</strong><small title={directory}>{directory ? `已打开 · ${directory}` : "尚未打开资源库"}</small></div>
           <div className="library-manager-head-actions">
-            <button className="create" type="button" onClick={() => setCreateOpen(true)} disabled={busy}><Plus size={15} />新建 Library</button>
+            <button className="create" type="button" onClick={() => setCreateOpen(true)} disabled={busy}><Plus size={15} />新建资源库</button>
             <button type="button" onClick={onClose} aria-label="关闭资源库管理"><X size={17} /></button>
           </div>
         </header>
         <div className="library-manager-body">
           <section className="library-manager-section">
-            <div className="library-manager-section-head"><div><strong>我的 Library</strong><span>每个 `.library` 都是可以整体复制和交接的独立资源库；旧 `.morrow` 可继续打开。</span></div><button type="button" onClick={onRefresh} disabled={busy}><ArrowClockwise size={14} />刷新</button></div>
-            <div className="library-manager-list">
-              {libraries.map((library) => <article className={library.active ? "active" : ""} key={library.directory}>
-                <div><Books size={18} /><span><strong>{library.name}{library.external ? " · 外部 Library" : ""}</strong><small>{library.directory}</small></span></div>
-                <span className="library-manager-row-actions">
-                  <button type="button" disabled={busy} onClick={() => onReveal(library.directory)} title="在访达中显示这个 Library"><FolderOpen size={14} />访达</button>
-                  <button type="button" disabled={busy || library.active} onClick={() => onOpen(library.directory)}>{library.active ? "当前打开" : "打开"}</button>
-                </span>
-              </article>)}
-              {!libraries.length && <div className="library-manager-empty">还没有找到 `.library` Library。</div>}
+            <div className="library-manager-section-head">
+              <div><strong>我的资源库</strong><span>点击右侧按钮直接打开。列表中没有的资源库可以从访达选择。</span></div>
+              <button type="button" onClick={onRefresh} disabled={busy || listing}><ArrowClockwise size={14} />{listing ? "刷新中…" : "刷新"}</button>
             </div>
-            <button className="library-manager-open-existing" type="button" onClick={onPickOpen} disabled={busy}><FolderOpen size={15} />打开已有 Library</button>
-            <button className="library-manager-backup" type="button" onClick={onBackup} disabled={busy}><Archive size={15} />完整备份当前 Library</button>
+            <div className="library-manager-list">
+              {libraries.map((library) => {
+                const current = Boolean(directory && directory === library.directory);
+                return <article className={current ? "active" : ""} key={library.directory}>
+                  <div><Books size={18} /><span>
+                    <strong>{library.name}{library.external ? " · 外部资源库" : ""}{current ? " · 已打开" : ""}</strong>
+                    <small title={library.directory}>{library.directory}</small>
+                  </span></div>
+                  <span className="library-manager-row-actions">
+                    <button type="button" disabled={busy} onClick={() => onReveal(library.directory)} title="在访达中显示这个资源库"><FolderOpen size={14} />访达</button>
+                    <button type="button" disabled={busy} onClick={() => onOpen(library.directory)}>{current ? "重新打开" : "打开"}</button>
+                  </span>
+                </article>;
+              })}
+              {!libraries.length && <div className="library-manager-empty">{listing ? "正在读取资源库列表…" : "列表中暂无资源库"}</div>}
+            </div>
+            <button className="library-manager-open-existing" type="button" onClick={onPickOpen} disabled={busy}><FolderOpen size={15} />从访达选择其他资源库…</button>
+            {directory && <button className="library-manager-backup" type="button" onClick={onBackup} disabled={busy}><Archive size={15} />完整备份当前资源库</button>}
           </section>
         </div>
-        <footer><span className={message?.type || ""}>{busy ? "正在处理…" : message?.text || "完整备份会复制数据、原图与发布历史，并保存在独立目录。"}</span></footer>
+        <footer role="status"><span className={message?.type || ""}>{busy ? (switching ? "正在打开资源库…" : "正在处理…") : message?.text || "支持 .library 和旧版 .morrow 资源库"}</span></footer>
         {createOpen && <div className="library-create-dialog-backdrop" onClick={() => !busy && setCreateOpen(false)}>
           <section className="library-create-dialog" role="dialog" aria-modal="true" aria-label="新建 MORROW Library" onClick={(event) => event.stopPropagation()}>
-            <header><div><span>NEW LIBRARY</span><strong>新建 Library</strong></div><button type="button" aria-label="关闭新建 Library" onClick={() => setCreateOpen(false)} disabled={busy}><X size={16} /></button></header>
-            <label>Library 名称<input autoFocus value={newName} onChange={(event) => onNewNameChange(event.target.value)} placeholder="例如：MAX 朋友圈内容库" onKeyDown={(event) => { if (event.key === "Enter" && newName.trim() && !busy) void confirmCreate(); }} /></label>
-            <p>系统会自动创建使用 `.library` 后缀的完整独立资源库。</p>
+            <header><div><span>NEW LIBRARY</span><strong>新建资源库</strong></div><button type="button" aria-label="关闭新建资源库" onClick={() => setCreateOpen(false)} disabled={busy}><X size={16} /></button></header>
+            <label>资源库名称<input autoFocus value={newName} onChange={(event) => onNewNameChange(event.target.value)} placeholder="例如：MAX 朋友圈内容库" onKeyDown={(event) => { if (event.key === "Enter" && newName.trim() && !busy) void confirmCreate(); }} /></label>
+            <p>系统会自动添加 .library 后缀。</p>
             <footer><button type="button" onClick={() => setCreateOpen(false)} disabled={busy}>取消</button><button className="primary" type="button" onClick={confirmCreate} disabled={busy || !newName.trim()}>{busy ? "正在创建…" : "创建并打开"}</button></footer>
           </section>
         </div>}
@@ -250,15 +259,21 @@ export function MorrowApp() {
   const [creationAssetRequest, setCreationAssetRequest] = useState(null);
   const [canonicalCreationAssetId, setCanonicalCreationAssetId] = useState("");
   const [plannerData, setPlannerData] = useState(null);
-  const [libraryReady, setLibraryReady] = useState(false);
+  const [libraryLoadError, setLibraryLoadError] = useState("");
+  const startupRequest = useRef(null);
+  const listRequest = useRef(null);
+  const [listing, setListing] = useState(false);
   const [libraryDirectory, setLibraryDirectory] = useState("");
   const [librarySessionId, setLibrarySessionId] = useState("");
+  const libraryReady = Boolean(libraryDirectory && librarySessionId && plannerData);
   const [saveStatus, setSaveStatus] = useState("loading");
   const [saveError, setSaveError] = useState("");
   const [librarySessionKey, setLibrarySessionKey] = useState(0);
   const [libraryManagerOpen, setLibraryManagerOpen] = useState(false);
   const [libraries, setLibraries] = useState([]);
-  const [libraryBusy, setLibraryBusy] = useState(false);
+  const [libraryOperation, setLibraryOperation] = useState("");
+  const libraryBusy = Boolean(libraryOperation);
+  const switchingLibrary = libraryOperation === "open";
   const [libraryMessage, setLibraryMessage] = useState(null);
   const [libraryConflictCloseOpen, setLibraryConflictCloseOpen] = useState(false);
   const libraryConflictCloseResolverRef = useRef(null);
@@ -324,7 +339,7 @@ export function MorrowApp() {
 
   function hydrateLibrary(result) {
     const saved = result?.state;
-    if (!saved || typeof saved !== "object" || !saved.planner || typeof saved.planner !== "object"
+    if (!result?.directory || !result.sessionId || !saved || typeof saved !== "object" || !saved.planner || typeof saved.planner !== "object"
       || !Array.isArray(saved.planner.posts) || !Array.isArray(saved.planner.assets)) {
       throw new Error("当前 Library 未返回有效内容，原有内容未被替换。请检查 Library 路径后重试。");
     }
@@ -350,7 +365,7 @@ export function MorrowApp() {
     saveRetryTimerRef.current = 0;
     saveRetryAttemptRef.current = 0;
     saveConflictRef.current = false;
-    setLibraryReady(true);
+    setLibraryLoadError("");
     setSaveStatus("saved");
     setSaveError("");
     setLibrarySessionKey((current) => current + 1);
@@ -392,7 +407,7 @@ export function MorrowApp() {
       assertPlannerCommitEcho(state.planner, result, baseState?.planner);
       libraryVersionRef.current = committedRevision;
       const mergedState = result.state || state;
-      setLibraryDirectory(result.directory || "");
+      if (result.directory) setLibraryDirectory(result.directory);
       setSaveError("");
       saveRetryAttemptRef.current = 0;
       saveConflictRef.current = false;
@@ -435,6 +450,13 @@ export function MorrowApp() {
       if (!saveDirtyRef.current || saveConflictRef.current) return;
       void saveCurrentLibrary().catch(() => {});
     }, delay);
+  }
+
+  async function flushCreation(switching = false) {
+    const detail = { promises: [], switching };
+    window.dispatchEvent(new CustomEvent("morrow:flush-creation", { detail }));
+    const results = await Promise.all(detail.promises);
+    if (results.some((saved) => saved !== true)) throw new Error(detail.error || "创作项目同步失败，请重试");
   }
 
   async function flushPendingSave() {
@@ -483,14 +505,12 @@ export function MorrowApp() {
       window.morrowDesktop?.finishCloseSave?.(canClose, canClose ? "" : "请重新加载最新 Library，或明确确认放弃本机未同步修改后退出。");
       return;
     }
-    const creationFlush = { promises: [] };
-    window.dispatchEvent(new CustomEvent("morrow:flush-creation", { detail: creationFlush }));
-    const creationSaved = await Promise.all(creationFlush.promises.map((promise) => Promise.resolve(promise))).then((results) => results.every((result) => result === true), () => false);
-    if (!creationSaved) {
+    try {
+      await flushCreation();
+    } catch (error) {
       setSaveStatus("error");
-      const creationError = creationFlush.error || "创作项目同步失败，请重试";
-      setSaveError(creationError);
-      window.morrowDesktop?.finishCloseSave?.(false, creationError);
+      setSaveError(error.message);
+      window.morrowDesktop?.finishCloseSave?.(false, error.message);
       return;
     }
     const saved = await flushPendingSave();
@@ -507,23 +527,20 @@ export function MorrowApp() {
 
   useEffect(() => {
     if (!licenseStatus?.valid || hydratedRef.current) return undefined;
-    let active = true;
-    morrowRequest("library")
+    const controller = new AbortController();
+    startupRequest.current = controller;
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]);
+    morrowRequest("library", { signal })
       .then((result) => {
-        if (!active) return;
-        hydrateLibrary(result);
+        if (!controller.signal.aborted) hydrateLibrary(result);
       })
       .catch((error) => {
-        if (!active) return;
-        setPlannerData(null);
-        setLibraryReady(true);
-        setSaveStatus("error");
-        setLibraryMessage({ type: "error", text: error.message || "请先打开顶层 Library" });
-        setLibraryManagerOpen(true);
-        void refreshLibraryManager().catch(() => {});
-        queueMicrotask(() => { hydratedRef.current = true; });
-    });
-    return () => { active = false; };
+        if (controller.signal.aborted) return;
+        const reason = signal.aborted ? "读取超时，请检查资源库所在的磁盘或网络连接。" : error.message;
+        setLibraryLoadError(reason || "请先打开资源库");
+        void openLibraryManager(reason);
+      });
+    return () => controller.abort();
   }, [licenseStatus?.valid]);
 
   useEffect(() => {
@@ -636,28 +653,39 @@ export function MorrowApp() {
     setCreationAssetRequest((current) => current?.requestId === requestId ? null : current);
   }, []);
 
-  async function refreshLibraryManager() {
-    const libraryResult = await morrowRequest("libraries");
-    setLibraries(libraryResult.libraries || []);
-    if (libraryResult.active) setLibraryDirectory(libraryResult.active);
+  async function refreshLibraryManager(initialError = "") {
+    listRequest.current?.abort();
+    const controller = new AbortController();
+    listRequest.current = controller;
+    setListing(true);
+    setLibraryMessage(initialError ? { type: "error", text: initialError } : null);
+    try {
+      // The configured path is a candidate, never evidence of a loaded session.
+      const result = await morrowRequest("libraries", {
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]),
+      });
+      if (controller.signal.aborted) return;
+      setLibraries(result.libraries || []);
+      if (result.sessionId && result.sessionId === librarySessionRef.current && result.active) {
+        setLibraryDirectory(result.active);
+      }
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      const reason = error.name === "TimeoutError" ? "列表读取超时，请重试或从访达选择资源库。" : error.message;
+      setLibraryMessage({ type: "error", text: initialError || reason });
+    } finally {
+      if (listRequest.current === controller) setListing(false);
+    }
   }
 
-  async function openLibraryManager() {
+  function openLibraryManager(reason = "") {
     setLibraryManagerOpen(true);
-    setLibraryBusy(true);
-    setLibraryMessage(null);
-    try {
-      await refreshLibraryManager();
-    } catch (error) {
-      setLibraryMessage({ type: "error", text: error.message });
-    } finally {
-      setLibraryBusy(false);
-    }
+    if (!libraryBusy) void refreshLibraryManager(reason || libraryLoadError);
   }
 
   async function reloadLatestLibraryAfterConflict() {
     if (!saveConflictRef.current || libraryBusy) return null;
-    setLibraryBusy(true);
+    setLibraryOperation("reload");
     setLibraryMessage({ type: "info", text: "正在重新加载另一台电脑的最新版本…" });
     try {
       const result = await morrowRequest("library");
@@ -668,80 +696,60 @@ export function MorrowApp() {
       setLibraryMessage({ type: "error", text: error.message || "重新加载 Library 失败" });
       return null;
     } finally {
-      setLibraryBusy(false);
+      setLibraryOperation("");
     }
   }
 
-  async function runLibraryAction(action, successText) {
+  async function runLibraryAction(action, switching = false) {
     if (libraryBusy) return null;
-    setLibraryBusy(true);
+    listRequest.current?.abort();
+    setLibraryOperation(switching ? "open" : "other");
     setLibraryMessage(null);
     try {
-      const result = await action();
-      setLibraryMessage({ type: "success", text: successText });
-      await refreshLibraryManager();
-      return result;
+      return await action();
     } catch (error) {
       setLibraryMessage({ type: "error", text: error.message });
+      if (switching) setLibraryManagerOpen(true);
       return null;
     } finally {
-      setLibraryBusy(false);
+      setLibraryOperation("");
     }
   }
 
-  async function createLibrary() {
-    if (!await flushPendingSave()) return null;
-    const result = await runLibraryAction(
-      () => morrowRequest("library-create", { method: "POST", body: JSON.stringify({ name: newLibraryName }) }),
-      "新的 Library 已创建并打开。",
-    );
-    if (result) {
-      setNewLibraryName("");
+  function switchLibrary(endpoint, payload) {
+    return runLibraryAction(async () => {
+      if (!await flushPendingSave()) return null;
+      await flushCreation(true);
+      const result = await morrowRequest(endpoint, { method: "POST", body: JSON.stringify(payload) });
+      if (result.cancelled) return null;
+      // A successful open is complete by itself. Never wait for a second NAS
+      // scan or allow a late startup response to replace the selected Library.
       hydrateLibrary(result);
-    }
-    return result;
+      startupRequest.current?.abort();
+      setLibraryManagerOpen(false);
+      setLibraries((previous) => previous.some((entry) => entry.directory === result.directory)
+        ? previous
+        : [{ directory: result.directory, name: result.directory.split("/").pop().replace(/\.(library|morrow)$/, "") }, ...previous]);
+      setNewLibraryName("");
+      setCreationAssetRequest(null);
+      if (area === "home") navigateWorkspace("workbench");
+      return result;
+    }, true);
   }
 
-  async function openLibrary(directory) {
-    if (!await flushPendingSave()) return;
-    const result = await runLibraryAction(
-      () => morrowRequest("library-open", { method: "POST", body: JSON.stringify({ directory }) }),
-      "Library 已切换。",
-    );
-    if (result) hydrateLibrary(result);
-  }
-
-  async function pickAndOpenLibrary() {
-    if (!await flushPendingSave()) return;
-    const result = await runLibraryAction(
-      () => morrowRequest("library-pick-open", { method: "POST" }),
-      "Library 已打开。",
-    );
-    if (result?.cancelled) {
-      setLibraryMessage(null);
-      return;
-    }
-    if (result) hydrateLibrary(result);
-  }
-
-  async function revealLibrary(directory) {
-    if (libraryBusy) return;
-    setLibraryBusy(true);
-    setLibraryMessage(null);
-    try {
+  function revealLibrary(directory) {
+    return runLibraryAction(async () => {
       await morrowRequest("library-reveal", { method: "POST", body: JSON.stringify({ directory }) });
-      setLibraryMessage({ type: "success", text: "已在访达中定位这个 Library。" });
-    } catch (error) {
-      setLibraryMessage({ type: "error", text: error.message });
-    } finally {
-      setLibraryBusy(false);
-    }
+      setLibraryMessage({ type: "success", text: "已在访达中定位这个资源库。" });
+    });
   }
 
-  async function backupLibrary() {
-    if (!await flushPendingSave()) return;
-    const result = await runLibraryAction(() => morrowRequest("library-backup", { method: "POST" }), "完整 Library 已备份到独立备份目录。");
-    if (result?.directory) setLibraryMessage({ type: "success", text: `完整备份已创建：${result.directory}` });
+  function backupLibrary() {
+    return runLibraryAction(async () => {
+      if (!libraryReady || !await flushPendingSave()) return;
+      const result = await morrowRequest("library-backup", { method: "POST" });
+      if (result?.directory) setLibraryMessage({ type: "success", text: `完整备份已创建：${result.directory}` });
+    });
   }
 
   function updateProfile(key, value) {
@@ -923,6 +931,16 @@ export function MorrowApp() {
   const libraryConflictCloseConfirmation = libraryConflictCloseOpen ? <LibraryConflictCloseConfirmation onDecision={(allowed) => { setLibraryConflictCloseOpen(false); const resolve = libraryConflictCloseResolverRef.current; libraryConflictCloseResolverRef.current = null; resolve?.(allowed); }} /> : null;
   if (!everAuthorized) return licenseGate;
 
+  const libraryManager = libraryManagerOpen && <LibraryManager
+    directory={libraryReady ? libraryDirectory : ""} libraries={libraries} listing={listing}
+    busy={libraryBusy} message={libraryMessage} switching={switchingLibrary} newName={newLibraryName} onNewNameChange={setNewLibraryName}
+    onCreate={() => switchLibrary("library-create", { name: newLibraryName })}
+    onOpen={(directory) => switchLibrary("library-open", { directory })}
+    onPickOpen={() => switchLibrary("library-pick-open")}
+    onReveal={revealLibrary} onBackup={backupLibrary} onRefresh={() => refreshLibraryManager()}
+    onClose={() => setLibraryManagerOpen(false)}
+  />;
+
   if (area === "home") {
     return (
       <><div className="app-shell morrow-app-shell morrow-launch-shell" inert={licenseLocked ? true : undefined} aria-hidden={licenseLocked || undefined}>
@@ -930,7 +948,7 @@ export function MorrowApp() {
         <MorrowLaunchScreen onPublish={() => setArea("publish")} onOpenMoments={() => navigateWorkspace("moments-simulator")} onOpenChat={() => navigateWorkspace("chat-simulator")} />
         <div className="morrow-launch-license"><LicenseStatusButton status={licenseStatus} onClick={() => setLicenseDetailsOpen(true)} />{licenseStatus?.adminAvailable && <button type="button" onClick={() => setLicenseAdminOpen(true)}>用户授权管理</button>}</div>
         {saveErrorBanner}
-        {libraryManagerOpen && <LibraryManager directory={libraryDirectory} libraries={libraries} busy={libraryBusy} message={libraryMessage} newName={newLibraryName} onNewNameChange={setNewLibraryName} onCreate={createLibrary} onOpen={openLibrary} onReveal={revealLibrary} onPickOpen={pickAndOpenLibrary} onBackup={backupLibrary} onRefresh={() => runLibraryAction(refreshLibraryManager, "Library 列表已刷新。")} onClose={() => setLibraryManagerOpen(false)} />}
+        {libraryManager}
         {licenseAdminOpen && <LicenseAdminDialog currentDeviceCode={licenseStatus?.deviceCode} onClose={() => setLicenseAdminOpen(false)} />}
       </div>{lockOverlay}{licenseDetails}{closeConfirmation}{libraryConflictCloseConfirmation}</>
     );
@@ -938,33 +956,39 @@ export function MorrowApp() {
 
   return (
     <><div className={`app-shell morrow-app-shell${area === "create" ? " morrow-creation-shell" : ""}`} inert={licenseLocked ? true : undefined} aria-hidden={licenseLocked || undefined}>
-      <header className="app-header morrow-app-header">
-        <button className="morrow-header-brand-button" type="button" onClick={() => void navigateWorkspace("home")} aria-label="返回 MORROW 首页"><MorrowBrand /></button>
-        <MorrowGlobalNavigation area={area} page={page} creationWorkspace={creationWorkspace} onNavigate={navigateWorkspace} />
-        <div className="morrow-header-actions">
-          <UiThemeToggle theme={uiTheme} onToggle={() => setUiTheme(uiTheme === "dark" ? "light" : "dark")} />
-          <MorrowGlobalTools onOpenLibrary={openLibraryManager} onOpenPeople={openGlobalPeopleLibrary} onOpenCaptions={() => setCaptionLibraryOpen(true)} />
-          <LicenseStatusButton status={licenseStatus} onClick={() => setLicenseDetailsOpen(true)} />
-        </div>
-      </header>
-      <div className="morrow-creation-persistent" style={{ display: area === "create" ? "contents" : "none" }} aria-hidden={area !== "create"}>
-        <CreationStudio uiTheme={uiTheme} onCreateAsset={openCreatedAsset} canonicalAsset={canonicalCreationAsset} onCanonicalChange={updateCanonicalCreationAsset} entryWorkspace={creationWorkspace} lockWorkspace />
+      <div style={{ display: "contents" }} inert={switchingLibrary || libraryManagerOpen || undefined}>
+        <header className="app-header morrow-app-header">
+          <button className="morrow-header-brand-button" type="button" onClick={() => void navigateWorkspace("home")} aria-label="返回 MORROW 首页"><MorrowBrand /></button>
+          <MorrowGlobalNavigation area={area} page={page} creationWorkspace={creationWorkspace} onNavigate={navigateWorkspace} />
+          <div className="morrow-header-actions">
+            <UiThemeToggle theme={uiTheme} onToggle={() => setUiTheme(uiTheme === "dark" ? "light" : "dark")} />
+            <MorrowGlobalTools libraryReady={libraryReady} onOpenLibrary={() => openLibraryManager()} onOpenPeople={openGlobalPeopleLibrary} onOpenCaptions={() => setCaptionLibraryOpen(true)} />
+            <LicenseStatusButton status={licenseStatus} onClick={() => setLicenseDetailsOpen(true)} />
+          </div>
+        </header>
+        {!libraryReady && <main className="morrow-loading" role="status">
+          <strong>{libraryLoadError ? "尚未打开资源库" : "正在打开资源库…"}</strong>
+          {libraryLoadError && <span>{libraryLoadError}</span>}
+          <button type="button" onClick={() => openLibraryManager()}><Books size={16} />选择资源库</button>
+        </main>}
+        {libraryReady && <div className="morrow-creation-persistent" style={{ display: area === "create" ? "contents" : "none" }} aria-hidden={area !== "create"}>
+          <CreationStudio key={librarySessionId} uiTheme={uiTheme} onCreateAsset={openCreatedAsset} canonicalAsset={canonicalCreationAsset} onCanonicalChange={updateCanonicalCreationAsset} entryWorkspace={creationWorkspace} lockWorkspace />
+        </div>}
+        {saveErrorBanner}
+        {libraryReady && area !== "create" && page === "workbench" && <div className="morrow-section-toolbar" aria-label="发布工作台工具">
+          <span>发布工作台</span>
+          <div>
+            <button className={watermarkOpen ? "is-active" : ""} onClick={() => setWatermarkOpen(true)}><Stamp size={16} />水印</button>
+            <button onClick={() => window.dispatchEvent(new CustomEvent("planner:open-account-settings"))}><User size={16} />账号设置</button>
+            {licenseStatus?.adminAvailable && <button onClick={() => setLicenseAdminOpen(true)}><Key size={16} />用户授权</button>}
+          </div>
+        </div>}
+        {libraryReady && area !== "create" && (
+          <PlannerDemo key={`planner-${librarySessionKey}`} initialData={plannerData} onDataChange={updatePlannerData} onCommitDataChange={commitPlannerData} onFlushDataChange={flushPendingSave} syncStatus={saveStatus} syncError={saveError} page={page} onPageChange={setPage} onCanonicalAssetSelect={setCanonicalCreationAssetId} profile={profile} theme={theme} watermark={watermark} onWatermarkChange={setWatermark} onUpdateProfile={updateProfile} onUploadProfileImage={uploadProfileImage} onRecropProfileImage={recropProfileImage} creationAssetRequest={creationAssetRequest} onCreationAssetRequestConsumed={consumeCreatedAsset} />
+        )}
       </div>
-      {saveErrorBanner}
-      {area !== "create" && page === "workbench" && <div className="morrow-section-toolbar" aria-label="发布工作台工具">
-        <span>发布工作台</span>
-        <div>
-          <button className={watermarkOpen ? "is-active" : ""} onClick={() => setWatermarkOpen(true)}><Stamp size={16} />水印</button>
-          <button onClick={() => window.dispatchEvent(new CustomEvent("planner:open-account-settings"))}><User size={16} />账号设置</button>
-          {licenseStatus?.adminAvailable && <button onClick={() => setLicenseAdminOpen(true)}><Key size={16} />用户授权</button>}
-        </div>
-      </div>}
-      {area !== "create" && (
-        libraryReady
-          ? <PlannerDemo key={`planner-${librarySessionKey}`} initialData={plannerData} onDataChange={updatePlannerData} onCommitDataChange={commitPlannerData} onFlushDataChange={flushPendingSave} syncStatus={saveStatus} syncError={saveError} page={page} onPageChange={setPage} onCanonicalAssetSelect={setCanonicalCreationAssetId} profile={profile} theme={theme} watermark={watermark} onWatermarkChange={setWatermark} onUpdateProfile={updateProfile} onUploadProfileImage={uploadProfileImage} onRecropProfileImage={recropProfileImage} creationAssetRequest={creationAssetRequest} onCreationAssetRequestConsumed={consumeCreatedAsset} />
-          : <main className="morrow-loading"><strong>MORROW</strong><span>正在打开资源库…</span></main>
-      )}
-      {libraryManagerOpen && <LibraryManager directory={libraryDirectory} libraries={libraries} busy={libraryBusy} message={libraryMessage} newName={newLibraryName} onNewNameChange={setNewLibraryName} onCreate={createLibrary} onOpen={openLibrary} onReveal={revealLibrary} onPickOpen={pickAndOpenLibrary} onBackup={backupLibrary} onRefresh={() => runLibraryAction(refreshLibraryManager, "Library 列表已刷新。")} onClose={() => setLibraryManagerOpen(false)} />}
+      {switchingLibrary && !libraryManagerOpen && <div className="library-manager-backdrop" role="status"><button type="button" className="library-manager-progress" onClick={() => setLibraryManagerOpen(true)}>正在打开资源库… 查看进度</button></div>}
+      {libraryManager}
       {peopleLibraryOpen && <PeopleLibraryDialog title="人物库" people={globalPeople} busy={peopleLibraryBusy} sharedAvatarSource={sharedAvatarSource} writebackMode="readonly" onRefresh={() => void refreshPeopleLibrary()} onClose={() => setPeopleLibraryOpen(false)} />}
       {captionLibraryOpen && <CaptionLibraryDialog key={`captions-${librarySessionKey}`} onClose={() => setCaptionLibraryOpen(false)} />}
       {licenseAdminOpen && <LicenseAdminDialog currentDeviceCode={licenseStatus?.deviceCode} onClose={() => setLicenseAdminOpen(false)} />}

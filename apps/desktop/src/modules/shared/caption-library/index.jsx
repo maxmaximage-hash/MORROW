@@ -51,8 +51,15 @@ export function CaptionLibraryDialog({ onClose, onSelect, maxLength = 2000 }) {
     setLoading(true);
     setError("");
     try {
+      // A picker can open before the simulator's 400 ms autosave runs.
+      // Wait for that save, but keep the library usable if the save fails.
+      const detail = { promises: [] };
+      window.dispatchEvent(new CustomEvent("morrow:flush-creation", { detail }));
+      const saved = (await Promise.all(detail.promises)).every(Boolean);
       const result = await listCaptions();
       if (!alive.current) return;
+      if (!saved) setNotice("项目尚未保存，本次只显示已收录的文案");
+      if (result.collectionError) setError(`补录新配文未完成，重新打开时会重试。\n${result.collectionError}`);
       setEntries(result.entries || []);
       setCategories(result.categories || []);
       setSelectedCategory((current) => ["all", "unclassified"].includes(current) || result.categories?.some((category) => category.id === current) ? current : "all");
@@ -288,7 +295,7 @@ export function CaptionLibraryDialog({ onClose, onSelect, maxLength = 2000 }) {
   const modal = <div className="caption-library-backdrop" onPointerDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()}>
     <section ref={dialogRef} className="caption-library-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId} data-testid="caption-library-dialog">
       <header className="caption-library-header">
-        <div><h2 id={titleId}><BookOpenText size={24} />文案库</h2><p>{onSelect ? "点击文案，填入当前朋友圈配文" : "收藏常用配文，在不同项目中一键选用"}</p></div>
+        <div><h2 id={titleId}><BookOpenText size={24} />文案库</h2><p>{onSelect ? "点击文案，填入当前朋友圈配文" : "自动收录模拟器项目中已保存的新配文，重复文案只保留一条"}</p></div>
         <button type="button" className="caption-library-close" data-testid="caption-library-close" aria-label="关闭文案库" disabled={selectionInFlight.current} onClick={onClose}><X size={22} /></button>
       </header>
       <div className="caption-library-toolbar">
@@ -313,13 +320,13 @@ export function CaptionLibraryDialog({ onClose, onSelect, maxLength = 2000 }) {
         <div><label className="caption-library-form-category">分类<select data-testid="caption-library-form-category" value={form.categoryId} onChange={(event) => setForm((current) => ({ ...current, categoryId: event.target.value }))} disabled={busy}><option value="">未分类</option>{categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label><button type="button" disabled={busy} onClick={() => setForm(null)}>取消</button><button type="submit" className="is-primary" data-testid="caption-library-save" disabled={busy || !form.text.trim() || form.text.length > maxLength}>{busy ? "保存中…" : "保存文案"}</button></div>
       </form>}
       <div className="caption-library-list" aria-busy={loading}>
-        {loading ? <div className="caption-library-empty" role="status">正在读取文案库，首次统计会核对已保存项目中的文案引用…</div> : !libraryId ? <div className="caption-library-empty">文案库尚未完成读取，请重新读取后查看</div> : filtered.length ? filtered.map((entry) => <article key={entry.id} className="caption-library-entry" data-testid="caption-library-entry" data-caption-id={entry.id}>
+        {loading ? <div className="caption-library-empty" role="status">正在读取文案库，核对已保存的配文…</div> : !libraryId ? <div className="caption-library-empty">文案库尚未完成读取，请重新读取后查看</div> : filtered.length ? filtered.map((entry) => <article key={entry.id} className="caption-library-entry" data-testid="caption-library-entry" data-caption-id={entry.id}>
           {onSelect ? <button type="button" className="caption-library-select" data-testid="caption-library-select" title={entry.text} aria-label={`选用文案：${entry.text}`} disabled={busy} onClick={() => choose(entry)}><span data-testid="caption-library-text">{entry.text}</span></button> : <p className="caption-library-text" data-testid="caption-library-text" title={entry.text}>{entry.text}</p>}
           <span className="caption-library-usage-count" data-testid="caption-library-usage-count" title="首次按已保存项目中的实际出现次数统计，此后每次成功选用并保存继续累计">引用 {captionUsageCount(entry)} 次</span>
           <select className="caption-library-entry-category" data-testid="caption-library-category-select" aria-label="文案分类" title={categories.find((category) => category.id === entry.categoryId)?.name || "未分类"} value={entry.categoryId || ""} disabled={busy} onChange={(event) => void assignCategory(entry, event.target.value)}><option value="">未分类</option>{categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select>
           <div className="caption-library-entry-actions"><button type="button" data-testid="caption-library-edit" aria-label="编辑文案" disabled={busy} onClick={() => openForm(entry)}><PencilSimple size={15} /><span>编辑</span></button><button type="button" data-testid="caption-library-delete" aria-label="删除文案" disabled={busy} onClick={() => { setPendingDelete(entry.id); setNotice(""); }}><Trash size={15} /><span>删除</span></button></div>
           {pendingDelete === entry.id && <div className="caption-library-delete-confirm" role="alert"><span>只从文案库删除，原项目不受影响。</span><button type="button" disabled={busy} onClick={() => setPendingDelete(null)}>取消</button><button type="button" className="is-danger" data-testid="caption-library-confirm-delete" disabled={busy} onClick={() => void remove(entry)}>{busy ? "删除中…" : "确认删除"}</button></div>}
-        </article>) : <div className="caption-library-empty">{query.trim() ? "没有找到匹配的文案" : selectedCategory !== "all" ? "此分类暂无文案，可切换全部后为文案选择分类" : "还没有文案，可以新增或从朋友圈右键收录"}</div>}
+        </article>) : <div className="caption-library-empty">{query.trim() ? "没有找到匹配的文案" : selectedCategory !== "all" ? "此分类暂无文案，可切换全部后为文案选择分类" : "保存朋友圈项目后，新配文会自动收录到「未分类」"}</div>}
       </div>
       <footer className="caption-library-footer" data-testid="caption-library-footer"><span>{loading ? "正在读取…" : !libraryId ? "尚未读取" : <>{query.trim() || selectedCategory !== "all" ? `${filtered.length} 条匹配 · ` : ""}共 {entries.length} 条文案</>}</span><small>文案和分类的调整不影响原项目。</small></footer>
     </section>

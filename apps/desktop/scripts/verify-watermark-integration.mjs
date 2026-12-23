@@ -67,6 +67,7 @@ async function assertOldImplementationRemoved() {
 }
 
 async function assertPublishWatermarkBoundaries() {
+  assert.equal(shouldApplyPublishWatermark({ previewEnabled: true, watermark: { text: "MORROW", opacity: 0 } }), false);
   const [stateSource, plannerSource] = await Promise.all([
     fs.readFile(path.join(root, "src/modules/private-domain/watermark/state.js"), "utf8"),
     fs.readFile(path.join(root, "src/planner/PlannerDemo.jsx"), "utf8"),
@@ -78,12 +79,11 @@ async function assertPublishWatermarkBoundaries() {
   );
   const stagingPayload = plannerSource.match(/function publishStagingPayload\([\s\S]*?\n}\n\nfunction plannerImageObjects/);
   assert.ok(stagingPayload, "发布暂存 payload 必须存在");
-  assert.match(stagingPayload[0], /watermark: publishWatermarkPreset\(watermark\)/);
-  assert.match(
-    plannerSource,
-    /watermark\?\.previewEnabled \? activeWatermarkPreset\(watermark\) : null/,
-    "previewEnabled 必须控制预览层是否展示水印",
-  );
+  assert.match(plannerSource, /publishWatermarkPreset\(watermark\)/, "工作台归集应与水印预览共用开关");
+  assert.match(plannerSource, /<PostPreview [^\n]*previewWatermark=\{previewWatermark\}/, "预览应使用同一个生效水印");
+  assert.match(plannerSource, /publishStagingPayload\(content, destination, previewWatermark\)/, "归集与投送应使用预览的生效水印");
+  assert.match(stagingPayload[0], /watermark: previewWatermark,/, "普通图片和 Live 封面均应传递水印");
+  assert.doesNotMatch(stagingPayload[0], /watermarkExportOptions/, "归集不得携带压缩设置");
 }
 
 async function assertQuickExportContract() {

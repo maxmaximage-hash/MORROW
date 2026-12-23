@@ -56,7 +56,9 @@ const [appSource, timelineSource] = await Promise.all([
 ]);
 assert.match(appSource, /buildMomentsExportItems\(project\.posts\)/, "批量导出必须消费手动顺序与倒序编号规则");
 assert.match(appSource, /const posts = sortMomentsPosts\(loaded\.posts\)/, "项目重开必须消费手动顺序");
-assert.match(appSource, /posts=\{sortedProjectPosts\}/, "朋友圈时间线必须接收已排序数据");
+assert.match(appSource, /const sortedProjectPosts = useMemo\(\(\) => sortMomentsPosts\(project\.posts\)/, "已发布列表必须按项目手动顺序显示");
+assert.match(appSource, /const timelinePreviewPosts = useMemo\(\(\) => deliverySnapshot \? sortMomentsPosts\(deliverySnapshot\.posts\) : sortedProjectPosts/, "预览与交付都必须使用已排序的朋友圈");
+assert.match(appSource, /<TimelinePreview [^>]*posts=\{timelinePreviewPosts\}/, "朋友圈时间线必须接收已排序数据");
 assert.match(timelineSource, /sortMomentsPosts\(posts\)\.forEach/, "共享时间线不得再次覆盖手动顺序");
 assert.match(appSource, /function addMomentsDays\(value, amount\)/, "新建内容必须具备日期顺延工具");
 assert.match(appSource, /const nextDate = baseDate \? addMomentsDays\(baseDate, 7\) : todayForInput\(\)/, "新建内容必须以上一条内容顺延七天");

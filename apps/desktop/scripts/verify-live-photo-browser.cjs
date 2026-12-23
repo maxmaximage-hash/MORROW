@@ -9,6 +9,7 @@ const childProcess = require('node:child_process');
 const { syncBuiltinESMExports } = require('node:module');
 const { app, BrowserWindow, ipcMain, dialog } = require('electron');
 const sharp = require('sharp');
+const { isolatedDelivery } = require('./lib/isolated-delivery.cjs');
 const { createLivePhotoFixtures } = require('./lib/live-photo-fixtures.cjs');
 
 const sourceRoot = path.resolve(__dirname, '..');
@@ -20,6 +21,7 @@ const sandbox = fs.mkdtempSync(path.join(evidenceRoot, 'browser-'));
 const dataRoot = path.join(sandbox, 'data');
 fs.mkdirSync(dataRoot, { recursive: true });
 process.env.MORROW_DATA_ROOT = dataRoot;
+if (process.platform === 'darwin') app.setActivationPolicy('accessory');
 app.setPath('userData', path.join(sandbox, 'electron-profile'));
 fs.mkdirSync(path.join(sandbox, 'downloads'));
 app.setPath('downloads', path.join(sandbox, 'downloads'));
@@ -69,31 +71,89 @@ async function nativeDrop(window, selector, files) {
   try { for (const type of ['dragEnter', 'dragOver', 'drop']) await window.webContents.debugger.sendCommand('Input.dispatchDragEvent', { type, ...point, data: { items: [], files, dragOperationsMask: 1 } }); }
   finally { window.webContents.debugger.detach(); }
 }
-async function hoverLive(window, name) {
+const liveSwitch = '[data-live-photo-toggle][role=switch]';
+async function expectLiveSwitch(window, enabled) {
+  const selector = `${liveSwitch}[aria-checked="${enabled}"]`;
+  await waitFor(window, `q('${selector}')`, `Expected this occurrence of the Live Photo to be ${enabled ? 'on' : 'off'}`);
+}
+async function flipLiveSwitch(window, enabled) {
+  await expectLiveSwitch(window, !enabled);
+  await click(window, liveSwitch);
+  await expectLiveSwitch(window, enabled);
+}
+async function checkStill(window) {
+  await expectLiveSwitch(window, false);
+  await waitFor(window, "q('.image-preview-overlay img')?.naturalWidth>0", 'Static poster missing');
+  const point = await evaluate(window, "const b=q('.image-preview-overlay img').getBoundingClientRect();return {x:Math.round(b.left+b.width/2),y:Math.round(b.top+b.height/2)};");
+  window.webContents.sendInputEvent({ type: 'mouseMove', x: 2, y: 2 });
+  await pause(100);
+  window.webContents.sendInputEvent({ type: 'mouseMove', ...point });
+  await pause(350);
+  assert.equal(await evaluate(window, "return !!q('.image-preview-overlay video');"), false, 'JPG-only photo still loads motion on hover');
+  await waitUntil(() => !window.webContents.isCurrentlyAudible(), 'JPG-only photo still plays sound', 5000);
+}
+async function startLiveHover(window) {
   await waitFor(window, "q('.image-preview-live-photo video[data-live-photo-motion]')", 'Live Photo viewer missing');
   window.webContents.sendInputEvent({ type: 'mouseMove', x: 2, y: 2 });
   await pause(150);
   const point = await evaluate(window, "const n=q('.image-preview-live-photo');const b=n.getBoundingClientRect();return {x:Math.round(b.left+b.width/2),y:Math.round(b.top+b.height/2)};");
   window.webContents.sendInputEvent({ type: 'mouseMove', ...point });
   await waitFor(window, "(()=>{const v=q('video[data-live-photo-motion]');return v&&!v.paused&&v.currentTime>.15&&v.videoWidth===320})()", 'Hover did not really decode and play the Live Photo', 30000);
-  const playing = await evaluate(window, "const v=q('video[data-live-photo-motion]');return {currentTime:v.currentTime,width:v.videoWidth,height:v.videoHeight,readyState:v.readyState,src:v.currentSrc};");
+  const playing = await evaluate(window, "const v=q('video[data-live-photo-motion]');return {currentTime:v.currentTime,width:v.videoWidth,height:v.videoHeight,readyState:v.readyState,src:v.currentSrc,muted:v.muted,volume:v.volume};");
+  assert.equal(playing.muted, false, 'Live Photo preview forced mute');
+  assert.ok(playing.volume > 0 && !window.webContents.isAudioMuted());
+  await waitUntil(() => window.webContents.isCurrentlyAudible(), 'Live Photo played without an audible audio stream', 5000);
+  return { ...playing, audible: true };
+}
+async function hoverLive(window, name) {
+  const playing = await startLiveHover(window);
   if (name) await capture(window, name);
   window.webContents.sendInputEvent({ type: 'mouseMove', x: 2, y: 2 });
   await waitFor(window, "(()=>{const v=q('video[data-live-photo-motion]');return v?.paused&&v.currentTime===0})()", 'Leaving the image did not stop and reset motion');
+  await waitUntil(() => !window.webContents.isCurrentlyAudible(), 'Live Photo audio continued after leaving', 5000);
+  playing.silentAfterLeave = true;
   await click(window, '[aria-label="关闭大图预览"]');
   return playing;
 }
 
 async function run() {
   const nativePickerResults = [];
+  const finderReveals = [];
+  const iphoneValidations = [];
+  const iphoneShareTokens = [];
   const originalExecFile = childProcess.execFile;
   const realExecFileAsync = promisify(originalExecFile);
   {
     // Only the operating-system selection result is supplied. UI, images-pick,
     // extension validation, package import and Library saving remain production.
     // macOS's out-of-process NSOpenPanel is not exposed by AX in this QA session.
-    const pickerBoundary = (...args) => originalExecFile(...args);
+    // Exercise the real staging code without touching Finder, its favorites,
+    // or the fallback 'open' command (also used on detached tasks).
+    const interceptFinder = (file, args = []) => {
+      const command = path.basename(String(file));
+      if (command === 'morrow-finder-sidebar' || command === 'open') return true;
+      if (command !== 'osascript' || !args.some(arg => String(arg).includes('tell application "Finder"'))) return false;
+      finderReveals.push(args.join('\n'));
+      return true;
+    };
+    const pickerBoundary = (...args) => {
+      assert.notEqual(path.basename(String(args[0])), 'morrow-iphone-share', 'Unexpected native share attempt');
+      if (!interceptFinder(args[0], args[1])) return originalExecFile(...args);
+      const callback = args.at(-1);
+      if (typeof callback === 'function') queueMicrotask(() => callback(null, '', ''));
+    };
     pickerBoundary[promisify.custom] = async (file, args, options) => {
+      if (path.basename(String(file)) === 'morrow-iphone-share') {
+        // The synthetic MOV is audible but has no Apple pairing identifiers.
+        // Do not initiate AirDrop or open the system picker in this UI test.
+        assert.equal(args[0], '--validate');
+        const names = args.slice(1).map(file => path.basename(file));
+        assert.deepEqual(names, [names[0] === '01.jpg' ? '01.jpg' : '01.pvt', '02.jpg']);
+        assert.ok(args.slice(1).every(file => file.startsWith(dataRoot + path.sep) && fs.existsSync(file)));
+        iphoneValidations.push(args.slice(1));
+        return { stdout: JSON.stringify({ ok: true, status: 'validated', count: 2, liveCount: names.filter(file => file.endsWith('.pvt')).length }) + '\n', stderr: '' };
+      }
+      if (interceptFinder(file, args)) return { stdout: '', stderr: '' };
       if (path.basename(String(file)) === 'morrow-image-picker' && nativePickerResults.length) {
         assert.ok(String(file).startsWith(sourceRoot + path.sep) || String(file).startsWith(dataRoot + path.sep));
         const paths = nativePickerResults.shift(); evidence.plannerNativePickerMode = 'supplied OS selection result; real UI + Host picker/import/persistence';
@@ -135,7 +195,7 @@ async function run() {
   };
   const originalDialog = dialog.showOpenDialog, originalHandle = ipcMain.handle.bind(ipcMain);
   try {
-    const fixtures = await createLivePhotoFixtures(path.join(sandbox, 'originals'));
+    const fixtures = await createLivePhotoFixtures(path.join(sandbox, 'originals'), { audio: true });
     // Purely synthetic source identity inside MORROW's isolated QA directory;
     // no real source library, external application, or user media is accessed.
     for (const [index, key] of ['livp', 'libp', 'jpeg'].entries()) {
@@ -144,13 +204,27 @@ async function run() {
     }
     const library = await request('library-create', { name: 'Live Photo隔离验收' });
     assert.ok(library.directory.startsWith(dataRoot + path.sep)); evidence.library = library.directory;
+    const publishPreset = { id: 'publish-mark', name: '发布水印', watermark: {
+      enabled: true, type: 'text', text: 'MORROW', position: 'center', scale: 0.56,
+      opacity: 1, color: '#ffffff', shadowEnabled: false,
+    } };
+    await request('library-save', {
+      sessionId: library.sessionId, expectedRevision: library.revision,
+      state: { ...library.state, watermark: { previewEnabled: false, presets: [publishPreset], settings: { presetId: publishPreset.id } } },
+    });
     const post = (id, text) => ({ id, text, images: [], datetime: '2026-12-12', manualOrder: 0, location: '', visibility: '公开', layoutMode: 'standard', likes: [], comments: [] });
     const project = (id, name, posts) => ({ schemaVersion: 8, projectId: id, projectName: name, createdAt: new Date().toISOString(), theme: 'light', profile: { nickname: name, avatar: '', cover: '', signature: '' }, posts });
-    const projectA = project('live-photo-a', 'Live Photo 客户甲', [post('live-photo-post', 'Live Photo 混合原图验收')]);
-    const projectB = project('live-photo-b', 'Live Photo 客户乙', [post('live-photo-b-post', '乙的既有内容')]);
-    if (process.env.MORROW_LIVE_PHOTO_QA_FOCUS) projectA.posts[0].images = (await request('creation/import-project-images', { filePaths: [fixtures.livp.path, fixtures.libp.path, fixtures.jpeg.path] })).images;
+    const projectA = project('live-photo-a', '测试甲', [post('live-photo-post', 'Live Photo 混合原图验收')]);
+    const projectB = project('live-photo-b', '测试乙', [post('live-photo-b-post', '乙的既有内容')]);
+    if (process.env.MORROW_LIVE_PHOTO_QA_FOCUS) {
+      projectA.posts[0].images = (await request('creation/import-project-images', { filePaths: [fixtures.livp.path, fixtures.libp.path, fixtures.jpeg.path] })).images;
+      const [avatar, cover] = projectA.posts[0].images;
+      Object.assign(projectA.profile, { avatar: avatar.src, cover: cover.src, avatarOriginalAsset: avatar, coverOriginalAsset: cover });
+    }
+    const delivery = await isolatedDelivery(sandbox, request);
     const savedA = await request('creation/save-project', { project: projectA });
     const savedB = await request('creation/save-project', { project: projectB });
+    await delivery.prepare(projectA);
     const readProject = async saved => JSON.parse(await fsp.readFile(saved.filePath, 'utf8'));
     dialog.showOpenDialog = async (...args) => { assert.ok(choices.length, 'Unexpected native picker'); (evidence.nativePickers ||= []).push(args.at(-1)); return choices.shift(); };
     ipcMain.handle = (channel, handler) => originalHandle(channel, async (...args) => {
@@ -166,8 +240,15 @@ async function run() {
       catch (error) { evidence.operations.push({ operation, error: error.message }); throw error; }
     });
     window = new BrowserWindow({ width: 1680, height: 1080, show: false, webPreferences: { preload: path.join(sourceRoot, 'electron/preload.cjs'), contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } });
+    ipcMain.handle('morrow:share-iphone', async (event, token) => {
+      assert.equal(event.sender, window.webContents);
+      assert.equal(event.senderFrame, window.webContents.mainFrame);
+      assert.match(token, /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i);
+      iphoneShareTokens.push(token);
+      return { ok: true, status: 'shared' };
+    });
     window.webContents.on('console-message', e => { if ((e.level === 'error' || e.level >= 3) && !e.message.includes('favicon.ico')) evidence.consoleErrors.push(e.message); });
-    require('../electron/creation-desktop.cjs').registerCreationDesktopBridge({ baseUrl, getMainWindow: () => window, creationHost, requireValidLicense: () => host.requireValidMorrowLicense(licenseService) });
+    require('../electron/creation-desktop.cjs').registerCreationDesktopBridge({ baseUrl, deliveryServices: delivery.services, getMainWindow: () => window, creationHost, requireValidLicense: () => host.requireValidMorrowLicense(licenseService) });
     const launchSimulator = async () => {
       await window.loadURL(baseUrl);
       await waitFor(window, "q('.morrow-launch-screen')||q('[aria-label=项目管理]')||q('.morrow-global-navigation')", 'App did not initialize');
@@ -185,6 +266,12 @@ async function run() {
     };
     const save = async () => { await click(window, '.publish-action'); await waitFor(window, "!q('[aria-label=保存项目]')?.disabled", 'Save busy'); await click(window, '[aria-label=保存项目]'); await pause(700); };
     const dismissNotice = async () => { if (await evaluate(window, "return !!q('[data-testid=moments-duplicate-dismiss]');")) await click(window, '[data-testid=moments-duplicate-dismiss]'); };
+    const exportProject = async project => {
+      const upload = await delivery.deliver({ window, click, waitFor, evaluate, project });
+      const completed = evidence.operations.findLast(record => record.operation === 'deliveryFinish' && record.result?.directory);
+      assert.equal(upload.directory, completed.result.directory);
+      return upload;
+    };
     await launchSimulator(); await openProject(projectA.projectName, 1);
 
     if (process.env.MORROW_LIVE_PHOTO_REFRESH_ONLY === '1') {
@@ -213,7 +300,7 @@ async function run() {
       assert.ok(!images[2].livePhoto); await capture(window, '01-mixed-static-layout.png');
       return { ...tiles, badges, originalExtensions: images.map(image => image.original.extension) };
     });
-    await check('Full image hover really plays H.264 and pointer leave returns to the poster', async () => {
+    await check('Full image hover plays H.264 with audible AAC and pointer leave stops both', async () => {
       await click(window, '.moments-content-image-tile'); const playback = await hoverLive(window, '02-live-hover-playing.png');
       const range = await fetch(playback.src, { headers: { Range: 'bytes=0-15' } });
       assert.equal(range.status, 206); assert.equal((await range.arrayBuffer()).byteLength, 16); assert.match(range.headers.get('content-type'), /video\/mp4/);
@@ -222,12 +309,46 @@ async function run() {
       assert.equal(await evaluate(window, "return !!q('video[data-live-photo-motion]');"), false); await click(window, '[aria-label="关闭大图预览"]');
       return { ...playback, rangeStatus: range.status, ordinaryJpegStaysStatic: true };
     });
+    await check('Live audio stops on keyboard navigation, closing the viewer and turning off Live', async () => {
+      // Keep the pointer on the media so a mouseleave cannot mask a cleanup error.
+      const key = (keyCode) => {
+        for (const type of ['keyDown', 'keyUp']) window.webContents.sendInputEvent({ type, keyCode });
+      };
+      const stopped = async reason => {
+        await waitUntil(() => !window.webContents.isCurrentlyAudible(), 'Audio leaked after ' + reason, 5000);
+      };
+      await click(window, '.moments-content-image-tile:nth-child(2)');
+      await startLiveHover(window);
+      key('Right');
+      await waitFor(window, "q('.image-preview-lightbox-image')?.naturalWidth>0", 'Navigation to still failed');
+      await stopped('switching photos');
+      await click(window, '[aria-label="关闭大图预览"]');
+      await click(window, '.moments-content-image-tile');
+      await startLiveHover(window);
+      key('Escape');
+      await waitFor(window, "!q('.image-preview-overlay')", 'Escape did not close the viewer');
+      await stopped('closing the viewer');
+      await click(window, '.moments-content-image-tile');
+      await startLiveHover(window);
+      await evaluate(window, "q('[data-live-photo-toggle]').click()");
+      await checkStill(window);
+      await flipLiveSwitch(window, true);
+      await hoverLive(window);
+      return { navigation: true, escape: true, disabledSilent: true, reenabledAudible: true };
+    });
     await check('Saving and reopening the real app retains live metadata and playback', async () => {
       await launchSimulator(); await openProject(projectA.projectName, 1);
       assert.equal(await evaluate(window, "return qa('.moments-content-image-tile').length;"), 3);
       await click(window, '.moments-content-image-tile'); return hoverLive(window, '03-reopened-live-photo.png');
     });
     await check('Copying the post to another project preserves the original package and motion', async () => {
+      const setSecondPhoto = async enabled => {
+        await click(window, '.moments-content-image-tile:nth-child(2)');
+        await flipLiveSwitch(window, enabled);
+        await click(window, '[aria-label="关闭大图预览"]');
+        await waitUntil(async () => ((await readProject(savedA)).posts[0].images[1].livePhotoEnabled !== false) === enabled, 'Auto-save did not persist the second photo setting');
+      };
+      await setSecondPhoto(false);
       if (await evaluate(window, "return !!q('[aria-label=返回主页]');")) await click(window, '[aria-label=返回主页]');
       await waitFor(window, "q('.timeline-screen [data-post-id=live-photo-post]')", 'Homepage post missing');
       await click(window, '[data-post-id=live-photo-post]', 'right');
@@ -239,12 +360,18 @@ async function run() {
       await waitUntil(async () => (await readProject(savedB)).posts.length === 2, 'Copy was not persisted');
       const copied = (await readProject(savedB)).posts.find(p => p.text === projectA.posts[0].text);
       assert.equal(copied.images[0].original.sha256, sha(fixtures.livp.bytes)); assert.ok(copied.images[0].livePhoto.video.hash);
+      assert.equal(copied.images[1].livePhotoEnabled, false);
       await openProject(projectB.projectName, 2);
       await evaluate(window, `const n=qa('.post-main').find(n=>n.querySelector('strong')?.textContent===${JSON.stringify(projectA.posts[0].text)});n.dataset.qaCopied='true';`);
       await click(window, '[data-qa-copied=true]');
       await waitFor(window, "qa('.moments-content-image-tile').length===3", 'Copied images did not load');
       await click(window, '.moments-content-image-tile'); const playback = await hoverLive(window);
-      await openProject(projectA.projectName, 1); return { copiedImages: copied.images.length, playback };
+      await click(window, '.moments-content-image-tile:nth-child(2)'); await checkStill(window);
+      await click(window, '[aria-label="关闭大图预览"]');
+      await openProject(projectA.projectName, 1);
+      await setSecondPhoto(true);
+      assert.equal((await readProject(savedB)).posts.find(p => p.id === copied.id).images[1].livePhotoEnabled, false, 'Changing the source modified the copied post');
+      return { copiedImages: copied.images.length, playback, independentJpegChoice: true };
     });
     await check('Simulator avatar and background accept Live packages and retain their sources after crop and reopen', async () => {
       await click(window, '.editor-tabs button:nth-child(2)');
@@ -263,15 +390,7 @@ async function run() {
       return { avatarExtension: profile.avatarOriginalAsset.original.extension, coverExtension: profile.coverOriginalAsset.original.extension, bothWholePackageHashesRetained: true };
     });
     await check('Real UI delivery copies whole LIVP/LIBP bytes, keeps JPEG and produces static previews', async () => {
-      const destination = path.join(sandbox, 'delivery'); await fsp.mkdir(destination);
-      choices.push({ canceled: false, filePaths: [destination] });
-      await click(window, '[data-testid=delivery-export]'); await waitFor(window, "q('[data-testid=delivery-options]')", 'Delivery template chooser missing');
-      await click(window, '[data-testid=delivery-options-confirm]');
-      await waitFor(window, "q('[data-testid=delivery-result]')", 'Delivery did not complete', 180000);
-      const state = await evaluate(window, "const n=q('[data-testid=delivery-result]');return {status:n.dataset.status,text:n.innerText};");
-      assert.equal(state.status, 'success', state.text);
-      const output = evidence.operations.findLast(record => record.operation === 'deliveryFinish' && record.result?.directory)?.result.directory;
-      assert.ok(output && output.startsWith(destination + path.sep)); evidence.outputDirectory = output;
+      const { directory: output } = await exportProject(projectA); evidence.outputDirectory = output;
       assert.equal(sha(await fsp.readFile(path.join(output, '4-头像背景图', '头像.livp'))), sha(fixtures.livp.bytes));
       assert.equal(sha(await fsp.readFile(path.join(output, '4-头像背景图', '背景图.libp'))), sha(fixtures.libp.bytes));
       const copies = [];
@@ -279,13 +398,97 @@ async function run() {
         const filename = `第一组${index + 1}${path.extname(fixtures[key].path)}`;
         const bytes = await fsp.readFile(path.join(output, '6-第一组', filename)); assert.equal(sha(bytes), sha(fixtures[key].bytes), filename + ' was transformed'); copies.push({ filename, bytes: bytes.length, sha256: sha(bytes) });
       }
-      const previewNames = await fsp.readdir(path.join(output, '1-发布排版')); assert.equal(previewNames.length, 2);
+      const previewNames = (await fsp.readdir(path.join(output, '1-发布排版'))).filter(name => /\.(?:jpe?g|png)$/i.test(name)); assert.equal(previewNames.length, 2);
       assert.ok(previewNames.some(name => name.startsWith('0-') && name.includes('长图')));
       const groupPreview = previewNames.find(name => name.startsWith('1-')); assert.ok(groupPreview.includes(projectA.posts[0].text));
       assert.equal(sha(await fsp.readFile(path.join(output, '1-发布排版', groupPreview))), sha(await fsp.readFile(path.join(output, '6-第一组', groupPreview))));
       for (const filename of previewNames) { const metadata = await sharp(path.join(output, '1-发布排版', filename)).metadata(); assert.equal(metadata.width, 1290); assert.ok(metadata.height > 2000); }
       assert.ok(evidence.captures.length >= 2); await capture(window, '04-live-delivery-success.png');
-      await click(window, '[aria-label="关闭交付输出结果"]'); return { output, copies, previewNames, capturedStaticPreviews: evidence.captures.length };
+      await click(window, '[aria-label="关闭交付文案"]'); return { output, copies, previewNames, capturedStaticPreviews: evidence.captures.length };
+    });
+    await check('Per-photo Live switch stays independent across groups, reloads, and exports the original JPEG alongside Live packages', async () => {
+      // Both groups deliberately use the same Live source. In addition, every
+      // fixture shares the same still, so a poster-hash preference would fail.
+      const [live, compat, ordinary] = (await readProject(savedA)).posts[0].images;
+      const mixed = project('live-photo-switch', '测试丙', [
+        { ...post('as-still', '交付静态'), images: [live, compat, ordinary] },
+        { ...post('as-live', '保留动态'), manualOrder: 1, datetime: '2026-12-05', images: [{ ...live, id: 'same-live-another-group' }] },
+      ]);
+      mixed.profile = { ...(await readProject(savedA)).profile, nickname: mixed.projectName };
+      const saved = await request('creation/save-project', { project: mixed });
+      await delivery.prepare(mixed);
+      await openProject(mixed.projectName, 2);
+      await waitFor(window, "qa('.moments-content-image-tile').length===3", 'Expected mixed group to be selected');
+      await click(window, '.moments-content-image-tile');
+      await expectLiveSwitch(window, true);
+      await capture(window, '04a-live-switch-on.png');
+      await flipLiveSwitch(window, false);
+      await checkStill(window);
+      await capture(window, '04b-live-switch-jpg.png');
+      await click(window, '[aria-label="下一张"]');
+      await expectLiveSwitch(window, true);
+      await click(window, '[aria-label="下一张"]');
+      await waitFor(window, "q('.image-preview-lightbox-image')?.naturalWidth>0", 'Ordinary JPG missing after navigation');
+      assert.equal(await evaluate(window, "return !!q('[data-live-photo-toggle], .image-preview-overlay video');"), false, 'Ordinary JPG gained a Live control');
+      await click(window, '[aria-label="上一张"]');
+      await expectLiveSwitch(window, true);
+      await click(window, '[aria-label="上一张"]');
+      await expectLiveSwitch(window, false);
+      await click(window, '[aria-label="关闭大图预览"]');
+      const first = data => data.posts.find(p => p.id === 'as-still').images;
+      await waitUntil(async () => first(await readProject(saved))[0].livePhotoEnabled === false, 'Editor choice did not auto-save');
+
+      // Reopen from the publish preview, then toggle the same occurrence in
+      // details. Neither entry point may change a different image or post.
+      await click(window, '.publish-screen .publish-sortable-image');
+      await flipLiveSwitch(window, true);
+      await hoverLive(window);
+      await waitUntil(async () => first(await readProject(saved))[0].livePhotoEnabled !== false, 'Publish preview choice did not auto-save');
+      await click(window, '.detail-grid .detail-image-button');
+      await flipLiveSwitch(window, false);
+      await checkStill(window);
+      await click(window, '[aria-label="关闭大图预览"]');
+      await waitUntil(async () => first(await readProject(saved))[0].livePhotoEnabled === false, 'Detail choice did not auto-save');
+      const persisted = await readProject(saved);
+      assert.equal(first(persisted)[0].original.sha256, sha(fixtures.livp.bytes));
+      assert.equal(first(persisted)[0].livePhoto.video.hash, live.livePhoto.video.hash);
+      assert.notEqual(first(persisted)[1].livePhotoEnabled, false);
+      assert.notEqual(persisted.posts.find(p => p.id === 'as-live').images[0].livePhotoEnabled, false);
+      await launchSimulator(); await openProject(mixed.projectName, 2);
+      const labels = await evaluate(window, "return qa('.moments-content-editor .moments-live-photo-badge').map(n=>n.textContent.trim());");
+      assert.deepEqual(labels, ['JPG', 'LIVE']);
+      await capture(window, '04c-live-switch-reopened-tiles.png');
+      await click(window, '.moments-content-image-tile'); await checkStill(window);
+      await click(window, '[aria-label="关闭大图预览"]');
+      await click(window, '.post-row:not(.active) .post-main');
+      await waitFor(window, "qa('.moments-content-image-tile').length===1", 'Same-source group did not load');
+      await click(window, '.moments-content-image-tile');
+      await expectLiveSwitch(window, true);
+      await hoverLive(window);
+
+      const { directory: output, files: manifest } = await exportProject(mixed);
+      // Automatic delivery keeps the manifest internal and uses it for upload.
+      assert.equal(fs.existsSync(path.join(output, '交付校验清单.json')), false);
+      const expected = new Map([
+        ['6-第一组/第一组1.livp', fixtures.livp.bytes],
+        ['7-第二组/第二组1.jpg', fixtures.jpeg.bytes],
+        ['7-第二组/第二组2.libp', fixtures.libp.bytes],
+        ['7-第二组/第二组3.jpg', fixtures.jpeg.bytes],
+      ]);
+      assert.equal(manifest.filter(item => /^\d+-第.+组\/第.+组\d+\./.test(item.relativePath)).length, expected.size);
+      for (const [relativePath, original] of expected) {
+        const delivered = await fsp.readFile(path.join(output, relativePath));
+        const entry = manifest.find(item => item.relativePath === relativePath);
+        assert.equal(sha(delivered), sha(original), relativePath + ' differs from the original source bytes');
+        assert.equal(entry?.sha256, sha(delivered)); assert.equal(entry.bytes, delivered.length);
+      }
+      const files = await fsp.readdir(path.join(output, '7-第二组'));
+      assert.deepEqual(files.filter(name => name.startsWith('第二组1.')), ['第二组1.jpg']);
+      assert.equal(sha(await fsp.readFile(fixtures.livp.path)), sha(fixtures.livp.bytes), 'Switch rewrote the source package');
+      await capture(window, '04d-live-switch-delivery.png');
+      await click(window, '[aria-label="关闭交付文案"]');
+      await openProject(projectA.projectName, 1);
+      return { output, files: [...expected.keys()], labels, entries: ['editor', 'publish', 'detail'], sourceUnchanged: true, jpegByteIdentical: true };
     });
     await check('Broken Live Photo package gives a visible error without changing project images', async () => {
       const previous = sha(await fsp.readFile(savedA.filePath));
@@ -295,17 +498,25 @@ async function run() {
       assert.equal(sha(await fsp.readFile(savedA.filePath)), previous); await capture(window, '05-broken-live-package-error.png'); return { previousImagesIntact: true };
     });
     await check('Missing original Live packages produce a diagnostic and no completed delivery folder', async () => {
-      const destination = path.join(sandbox, 'missing-source-delivery'); await fsp.mkdir(destination);
+      const destination = delivery.services.downloads;
+      const previousUploads = delivery.uploads.length;
+      const prior = delivery.uploads.find(entry => entry.customer === projectA.projectName);
+      const verified = path.join(sandbox, 'verified-live-export');
+      if (prior) await fsp.rename(prior.directory, verified);
+      const previousFolders = await fsp.readdir(destination);
       for (const key of ['livp', 'libp']) await fsp.rename(fixtures[key].path, fixtures[key].path + '.held');
       try {
-        choices.push({ canceled: false, filePaths: [destination] });
-        await click(window, '[data-testid=delivery-export]'); await waitFor(window, "q('[data-testid=delivery-options]')", 'Missing-source template chooser missing');
-        await click(window, '[data-testid=delivery-options-confirm]'); await waitFor(window, "q('[data-testid=delivery-result]')", 'Missing source did not finish with a diagnostic', 45000);
+        await click(window, '[data-testid=delivery-export]');
+        await waitFor(window, "q('[data-testid=delivery-result]')", 'Missing source did not finish with a diagnostic', 45000);
         const state = await evaluate(window, "const n=q('[data-testid=delivery-result]');return {status:n.dataset.status,text:n.innerText};");
         assert.equal(state.status, 'error', state.text); assert.match(state.text, /原图|来源|源文件/);
-        assert.deepEqual(await fsp.readdir(destination), []); await capture(window, '05b-missing-live-source.png'); await click(window, '[aria-label="关闭交付输出结果"]');
+        assert.equal(delivery.uploads.length, previousUploads);
+        assert.deepEqual(await fsp.readdir(destination), previousFolders); await capture(window, '05b-missing-live-source.png'); await click(window, '[aria-label="关闭交付输出结果"]');
         return { message: state.text, noFalseDeliverySuccess: true };
-      } finally { for (const key of ['livp', 'libp']) await fsp.rename(fixtures[key].path + '.held', fixtures[key].path); }
+      } finally {
+        for (const key of ['livp', 'libp']) await fsp.rename(fixtures[key].path + '.held', fixtures[key].path);
+        if (prior && !fs.existsSync(prior.directory)) await fsp.rename(verified, prior.directory);
+      }
     });
     await check('Annotated Live Photos never expose unmasked motion during hover', async () => {
       const protectedProject = await readProject(savedA); protectedProject.projectId = 'live-photo-protected'; protectedProject.projectName = 'Live Photo 隐私验收';
@@ -327,10 +538,194 @@ async function run() {
       await waitFor(window, "document.querySelectorAll('.planner-editor .moments-content-image-tile').length===1", 'Planner native picker did not accept LIVP', 45000);
       await nativeDrop(window, '.planner-editor .moments-content-image-add', [fixtures.jpeg.path]);
       await waitFor(window, "document.querySelectorAll('.planner-editor .moments-content-image-tile').length===2", 'Planner dropped package not accepted', 45000);
-      await waitUntil(async () => (await request('library')).state.planner.assets.some(asset => asset.text === '发布工作台 Live Photo 验收' && asset.images?.[0]?.livePhoto?.video?.hash), 'Planner did not persist live metadata');
+      await waitUntil(async () => (await request('library')).state.planner.assets.some(asset => asset.text === '发布工作台 Live Photo 验收' && asset.images?.[0]?.livePhoto?.video?.hash && asset.images?.[1]?.original?.sha256), 'Planner did not persist both source references');
       await click(window, '.planner-editor .moments-content-image-tile'); const playback = await hoverLive(window, '06-planner-live-hover.png');
       const asset = (await request('library')).state.planner.assets.find(asset => asset.text === '发布工作台 Live Photo 验收');
       assert.equal(asset.images[0].original.sha256, sha(fixtures.livp.bytes));
+      assert.equal(asset.images[1].original.sha256, sha(fixtures.jpeg.bytes));
+      assert.equal(asset.images[1].hash, asset.images[0].hash, 'Same-poster fixture must exercise distinct originals with the same display hash');
+      assert.equal(asset.images[1].livePhoto, undefined);
+      const materials = path.join(dataRoot, '发布文件夹');
+      const iphoneMaterials = path.join(dataRoot, 'iPhone 发布文件夹');
+      const staging = path.join(dataRoot, '.runtime', 'publish-staging', 'current');
+      const imageFiles = ['01.livp', '02.jpg'];
+      const assertOriginals = async (jpegBytes = fixtures.jpeg.bytes) => {
+        assert.deepEqual((await fsp.readdir(materials)).filter(file => !file.startsWith('.')).sort(), imageFiles);
+        assert.deepEqual(await fsp.readFile(path.join(materials, imageFiles[0])), fixtures.livp.bytes);
+        assert.deepEqual(await fsp.readFile(path.join(materials, imageFiles[1])), jpegBytes);
+      };
+      const isolateClipboard = () => evaluate(window, `
+        const alert = window.alert, originalFetch = window.fetch;
+        window.fetch = (url, options) => {
+          if (String(url).includes('/api/morrow/publish-staging-open')) {
+            const { destination, watermark } = JSON.parse(options.body);
+            window.__collection = { destination, watermark };
+          }
+          return originalFetch.call(window, url, options);
+        };
+        window.__restorePublishUi = () => {
+          window.fetch = originalFetch;
+          delete window.__collection;
+          delete document.execCommand;
+          delete navigator.clipboard;
+          window.alert = alert;
+          delete window.__publishError;
+          delete window.__restorePublishUi;
+        };
+        document.execCommand = command => command === 'copy';
+        Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => {} } });
+        window.alert = message => { window.__publishError = String(message); };
+      `);
+      const assertPublishPayload = async (destination, enabled) => {
+        const payload = await evaluate(window, 'return window.__collection;');
+        assert.equal(payload.destination, destination);
+        if (!enabled) return assert.equal(payload.watermark, null);
+        assert.equal(payload.watermark.presetId, publishPreset.id);
+        for (const [key, value] of Object.entries(publishPreset.watermark)) assert.equal(payload.watermark[key], value, key);
+      };
+      const collectFromWorkbench = async () => {
+        await click(window, '.planner-editor .editor-prepare-publish');
+        await waitFor(window, "window.__publishError || q('.planner-editor .editor-prepare-progress.is-error') || q('.planner-editor .editor-prepare-progress')?.textContent.includes('发布素材准备完成')", 'Planner publish collection did not finish', 45000);
+        assert.equal(await evaluate(window, "return window.__publishError || q('.planner-editor .editor-prepare-progress.is-error')?.textContent || '';"), '');
+      };
+      const sendFromWorkbench = async () => {
+        await click(window, '.planner-editor .editor-iphone-share');
+        await waitFor(window, "window.__publishError || q('.planner-editor .editor-prepare-progress.is-error') || q('.planner-editor')?.textContent.includes('隔空投送已完成')", 'iPhone preparation and simulated transfer did not finish', 45000);
+        assert.equal(await evaluate(window, "return window.__publishError || q('.planner-editor .editor-prepare-progress.is-error')?.textContent || '';"), '');
+      };
+      const assertVisibleStamp = async (file, width = 320, height = 480) => {
+        const { data, info } = await sharp(file).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+        assert.deepEqual([info.width, info.height], [width, height]);
+        // A bright center glyph on the solid blue original rules out a
+        // false positive from a metadata-only change or JPEG recompression.
+        let white = 0;
+        for (let i = Math.floor(height / 3) * width * 3; i < Math.floor(2 * height / 3) * width * 3; i += 3) {
+          if (data[i] > 200 && data[i + 1] > 200 && data[i + 2] > 200) white++;
+        }
+        assert.ok(white > 40, 'The exported photo is missing the selected white watermark');
+      };
+      await isolateClipboard();
+      try {
+        await collectFromWorkbench();
+        await assertPublishPayload('originals', false);
+        const record = JSON.parse(await fsp.readFile(path.join(staging, '内容.json'), 'utf8'));
+        assert.deepEqual(record.imageFiles, imageFiles);
+        assert.deepEqual(record.imageOutputs.map(output => output.transformed), [false, false]);
+        assert.deepEqual(record.imageOutputs.map(output => output.outputBytes), [fixtures.livp.bytes.length, fixtures.jpeg.bytes.length]);
+        await assertOriginals();
+        assert.equal((await sharp(path.join(materials, imageFiles[1])).metadata()).format, 'jpeg');
+        if (process.platform === 'darwin') {
+          await waitUntil(() => finderReveals.some(script => imageFiles.every(file => script.includes(path.join(materials, file)))), 'Finder handoff did not include both collected files');
+        }
+        await capture(window, '06b-planner-live-collected.png');
+
+        await sendFromWorkbench();
+        await assertPublishPayload('iphone', false);
+        assert.equal(iphoneValidations.length, 1);
+        assert.equal(iphoneShareTokens.length, 1);
+        assert.deepEqual((await fsp.readdir(iphoneMaterials)).filter(file => !file.startsWith('.')).sort(), ['01.pvt', '02.jpg']);
+        const bundle = path.join(iphoneMaterials, '01.pvt');
+        assert.deepEqual((await fsp.readdir(bundle)).sort(), ['01.JPG', '01.MOV', 'metadata.plist']);
+        const { readLivePhotoPackage } = await import('../src/modules/shared/media/live-photo-package.mjs');
+        const { posterBuffer, videoBuffer } = await readLivePhotoPackage(fixtures.livp.bytes);
+        assert.deepEqual(await fsp.readFile(path.join(bundle, '01.JPG')), posterBuffer);
+        assert.deepEqual(await fsp.readFile(path.join(bundle, '01.MOV')), videoBuffer);
+        assert.deepEqual(await fsp.readFile(path.join(iphoneMaterials, '02.jpg')), fixtures.jpeg.bytes);
+        await assertOriginals();
+        await capture(window, '06c-iphone-pvt-simulated-share.png');
+
+        // Both routes must stamp the ordinary JPEG as well as the Live still.
+        // A shared display hash must not cause either output to be skipped.
+        await clickText(window, '.planner-preview-actions button', '显示水印');
+        await waitFor(window, "q('.editor-prepare-panel')?.textContent.includes('普通照片和 Live 封面按预览加水印')", 'Publish watermark status missing');
+        await collectFromWorkbench();
+        await assertPublishPayload('originals', true);
+        const marked = await readLivePhotoPackage(await fsp.readFile(path.join(materials, imageFiles[0])));
+        await assertVisibleStamp(marked.posterBuffer);
+        assert.deepEqual(marked.videoBuffer, videoBuffer);
+        await assertVisibleStamp(path.join(materials, '02.jpg'));
+        const markedRecord = JSON.parse(await fsp.readFile(path.join(staging, '内容.json'), 'utf8'));
+        assert.deepEqual(markedRecord.imageOutputs.map(output => output.transformed), [true, true]);
+        await sendFromWorkbench();
+        await assertPublishPayload('iphone', true);
+        assert.equal(iphoneValidations.length, 2);
+        assert.equal(iphoneShareTokens.length, 2);
+        await assertVisibleStamp(await fsp.readFile(path.join(bundle, '01.JPG')));
+        assert.deepEqual(await fsp.readFile(path.join(bundle, '01.MOV')), videoBuffer);
+        await assertVisibleStamp(path.join(iphoneMaterials, '02.jpg'));
+        assert.deepEqual(await fsp.readFile(fixtures.jpeg.path), fixtures.jpeg.bytes);
+        assert.deepEqual(await fsp.readFile(fixtures.livp.path), fixtures.livp.bytes);
+        await capture(window, '06e-planner-live-cover-watermark.png');
+        await clickText(window, '.planner-preview-actions button', '隐藏水印');
+        await waitFor(window, "q('.editor-prepare-panel')?.textContent.includes('不加水印')", 'Live watermark switch did not turn off');
+        await collectFromWorkbench();
+        await assertPublishPayload('originals', false);
+        await assertOriginals();
+        await sendFromWorkbench();
+        await assertPublishPayload('iphone', false);
+        assert.deepEqual(await fsp.readFile(path.join(iphoneMaterials, '02.jpg')), fixtures.jpeg.bytes);
+        assert.deepEqual(await fsp.readFile(path.join(bundle, '01.JPG')), posterBuffer);
+        assert.deepEqual(await fsp.readFile(path.join(bundle, '01.MOV')), videoBuffer);
+      } finally {
+        await evaluate(window, "window.__restorePublishUi();");
+      }
+      const archiveSha256 = sha(await fsp.readFile(path.join(materials, imageFiles[0])));
+      assert.equal(archiveSha256, sha(fixtures.livp.bytes), 'Planner must collect the complete original Live package');
+
+      // Re-link by dropping a full-size original onto slot 2. Reload the app
+      // before collecting so a stale in-memory preview cannot satisfy the test.
+      const largePath = path.join(sandbox, 'SourceFixture.library', 'images', 'SYNTHETICRELINK.info', '原始大图.jpg');
+      await fsp.mkdir(path.dirname(largePath), { recursive: true });
+      const largeJpeg = await sharp({ create: { width: 3024, height: 4032, channels: 3, background: '#1683c4' } }).jpeg({ quality: 98 }).toBuffer();
+      await fsp.writeFile(largePath, largeJpeg);
+      const replacementSha256 = sha(largeJpeg);
+      await nativeDrop(window, '.planner-editor .moments-content-image-tile[data-moments-editor-image-index="1"]', [largePath]);
+      const readAsset = async () => (await request('library')).state.planner.assets.find(item => item.id === asset.id);
+      await waitUntil(async () => (await readAsset())?.images?.[1]?.original?.sha256 === replacementSha256, 'Replacement JPEG did not persist in slot 2', 45000);
+      const relinked = await readAsset();
+      assert.equal(relinked.images.length, 2);
+      assert.deepEqual(relinked.images[0].original, asset.images[0].original);
+      assert.equal(relinked.images[1].original.sourcePath, largePath);
+      assert.notEqual(relinked.images[1].original.sha256, asset.images[1].original.sha256);
+      assert.ok(!relinked.images[1].livePhoto);
+      await window.loadURL(baseUrl);
+      await waitFor(window, "q('.morrow-launch-screen .publish') || q('.morrow-global-navigation')", 'Workbench reload failed');
+      if (await evaluate(window, "return !!q('.morrow-launch-screen .publish')")) await click(window, '.morrow-launch-screen .publish');
+      else if (!await evaluate(window, "return !!q('.planner-editor')")) await clickText(window, '.morrow-global-navigation button', '发布工作台');
+      await waitFor(window, "q('.planner-editor textarea')?.value==='发布工作台 Live Photo 验收' && qa('.planner-editor .moments-content-image-tile').length===2", 'Reload did not restore the two-photo draft');
+      assert.deepEqual((await readAsset()).images.map(image => image.original.sha256), [archiveSha256, replacementSha256]);
+      await isolateClipboard();
+      try {
+        await collectFromWorkbench();
+        await assertOriginals(largeJpeg);
+        const { width, height } = await sharp(path.join(materials, '02.jpg')).metadata();
+        assert.deepEqual([width, height], [3024, 4032]);
+        await capture(window, '06d-planner-relinked-original.png');
+
+        // No Live item in this batch. The preset must still reach both routes.
+        const replaceFirst = async file => {
+          await nativeDrop(window, '.planner-editor .moments-content-image-tile[data-moments-editor-image-index="0"]', [file.path]);
+          const digest = sha(file.bytes);
+          await waitUntil(async () => (await readAsset())?.images?.[0]?.original?.sha256 === digest, 'First media replacement did not persist', 45000);
+        };
+        await replaceFirst(fixtures.jpeg);
+        await clickText(window, '.planner-preview-actions button', '显示水印');
+        await waitFor(window, "q('.editor-prepare-panel')?.textContent.includes('按预览加水印')", 'JPEG-only watermark status missing');
+        await collectFromWorkbench();
+        await assertPublishPayload('originals', true);
+        await sendFromWorkbench();
+        await assertPublishPayload('iphone', true);
+        for (const folder of [materials, iphoneMaterials]) {
+          await assertVisibleStamp(path.join(folder, '01.jpg'));
+          await assertVisibleStamp(path.join(folder, '02.jpg'), 3024, 4032);
+        }
+        await clickText(window, '.planner-preview-actions button', '隐藏水印');
+        await replaceFirst(fixtures.livp);
+        await collectFromWorkbench();
+        await assertOriginals(largeJpeg);
+      } finally {
+        await evaluate(window, "window.__restorePublishUi();");
+      }
       await clickText(window, '.morrow-global-navigation button', '朋友圈内容库');
       await waitFor(window, "document.querySelector('.library-sidebar-nav > button')", 'Content Library missing'); await click(window, '.library-sidebar-nav > button:first-child');
       await waitFor(window, "document.querySelector('.library-item footer button')", 'Saved Planner asset missing'); await click(window, '.library-item footer button');
@@ -343,11 +738,18 @@ async function run() {
       await clickText(window, '.library-content-editor .editor-head-actions button', '关闭');
       await waitFor(window, "!document.querySelector('.library-content-editor')", 'Content editor did not flush and close');
       await waitUntil(async () => (await request('library')).state.planner.assets.find(item => item.id === asset.id)?.images?.[2]?.livePhoto?.video?.hash, 'Content editor did not save LIBP motion');
-      return { playback, libraryPlayback, threeMixedImagesPersisted: true };
+      return { playback, libraryPlayback, threeMixedImagesPersisted: true, collection: { imageFiles, archiveSha256, jpegSha256: sha(fixtures.jpeg.bytes) },
+        publishWatermark: { liveCoverAndJpegStamped: true, jpegOnlyBatchStamped: true, videoIntact: true, switchOffRestoresOriginal: true },
+        relinkedAfterReload: { slot: 2, width: 3024, height: 4032, replacementSha256, liveUnchanged: true },
+        iphone: { files: ['01.pvt', '02.jpg'], byteIdenticalMembers: true, nativeValidation: 'simulated', airDrop: 'simulated' } };
     });
     await check('Simulator Add to Content Library retains Live package identity and a working motion URL', async () => {
       await clickText(window, '.morrow-global-navigation button', '朋友圈模拟器');
       await waitFor(window, "q('[aria-label=加入到内容库]')", 'Simulator handoff button missing');
+      // The workbench test above reloads the full app. Reopen this project
+      // explicitly instead of assuming the simulator retained its selection.
+      await openProject(projectA.projectName, 1);
+      await waitFor(window, "qa('.moments-content-image-tile').length===3", 'Saved handoff sources not restored');
       await click(window, '[aria-label=加入到内容库]');
       await waitFor(window, "document.querySelectorAll('.library-content-editor .moments-content-image-tile').length===3", 'Simulator handoff did not open the complete content editor', 45000);
       await waitUntil(async () => (await request('library')).state.planner.assets.some(asset => asset.text === projectA.posts[0].text && asset.images?.[0]?.livePhoto?.video?.hash), 'Simulator handoff lost persisted Live metadata');
@@ -367,6 +769,7 @@ async function run() {
     assert.deepEqual(escaped, [], 'Some API calls escaped the isolated Host'); assert.equal(choices.length, 0, 'Native picker choices were not consumed');
     evidence.completedAt = new Date().toISOString(); evidence.ok = true;
   } finally {
+    ipcMain.removeHandler('morrow:share-iphone');
     dialog.showOpenDialog = originalDialog; ipcMain.handle = originalHandle;
     childProcess.execFile = originalExecFile; syncBuiltinESMExports();
     const processes = await promisify(execFile)('/bin/ps', ['-axo', 'pid=,ppid=,comm=']).catch(() => ({ stdout: '' }));

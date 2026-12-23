@@ -32,7 +32,8 @@ body { margin: 0; min-width: 1180px; min-height: 100vh; overflow: hidden; -webki
 .morrow-page-switcher button.active { color: #fff; background: #24231f; box-shadow: 0 2px 5px rgba(25,24,21,.14); }
 .morrow-loading { min-height: 0; flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 9px; color: #24231f; background: #ecebe7; }
 .morrow-loading strong { font-size: 26px; letter-spacing: -.04em; }
-.morrow-loading span { color: #8d8a82; font-size: 11px; }
+.morrow-loading span { max-width: min(90%, 640px); overflow-wrap: anywhere; text-align: center; color: var(--ui-muted); font-size: 12px; }
+.morrow-loading button { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; padding: 9px 15px; border-radius: 8px; background: var(--ui-accent); color: var(--ui-accent-text); font-size: 12px; font-weight: 650; }
 
 .morrow-launch-shell { background: #eeede9; }
 .morrow-launch-screen { min-height: 0; flex: 1; position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 48px; overflow: hidden; padding: 56px; background: radial-gradient(circle at 50% 35%, rgba(255,255,255,.96), rgba(238,237,233,.92) 56%, #e7e5df 100%); }
@@ -342,6 +343,7 @@ body:has(.license-center-backdrop) { min-width: 0; }
   .license-issue-form { overflow: visible; border-right: 0; border-bottom: 1px solid #d9d6ce; }
   .license-issued-list { overflow: visible; }
 }
+.library-manager-progress { color: var(--ui-accent-text); background: var(--ui-accent); padding: 10px 15px; border-radius: 8px; }
 .library-manager-backdrop { position: fixed; z-index: 120; inset: 0; display: grid; place-items: center; padding: 28px; background: rgba(28,27,24,.42); backdrop-filter: blur(5px); }
 .library-manager-dialog { width: min(820px, 100%); max-height: min(780px, calc(100vh - 56px)); position: relative; display: flex; flex-direction: column; overflow: hidden; border: 1px solid #d4d0c7; border-radius: 17px; color: #292824; background: #f8f7f3; box-shadow: 0 28px 80px rgba(25,24,21,.28); }
 .library-manager-dialog > header { min-height: 78px; display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 14px 18px; border-bottom: 1px solid #dedbd4; background: #fff; }
@@ -361,7 +363,7 @@ body:has(.license-center-backdrop) { min-width: 0; }
 .library-manager-section-head strong { font-size: 12px; }
 .library-manager-section-head span { color: #969289; font-size: 8px; }
 .library-manager-section-head > button { height: 29px; display: flex; align-items: center; gap: 5px; padding: 0 9px; border: 1px solid #d7d3cb; border-radius: 7px; color: #555149; background: #faf9f6; font-size: 8px; }
-.library-manager-list { display: grid; gap: 7px; }
+.library-manager-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; }
 .library-manager-list article { min-height: 54px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 9px; border: 1px solid #e1ded7; border-radius: 9px; background: #faf9f6; }
 .library-manager-list article.active { border-color: #24231f; background: #f2f0e9; box-shadow: inset 3px 0 0 #24231f; }
 .library-manager-list article > div { min-width: 0; display: flex; align-items: center; gap: 9px; color: #68645c; }
@@ -373,15 +375,16 @@ body:has(.license-center-backdrop) { min-width: 0; }
 .library-manager-row-actions button { min-width: 64px; height: 32px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; padding: 0 9px; border: 1px solid #d4d0c8; border-radius: 7px; color: #4d4942; background: #fff; font-size: 10px; }
 .library-manager-row-actions button:first-child { color: #5f5a51; background: #f2f0ea; }
 .library-manager-row-actions button:disabled { opacity: .55; }
-.library-manager-list article.active .library-manager-row-actions button:last-child { border-color: #24231f; color: #fff; background: #24231f; opacity: .58; }
+.library-manager-row-actions button:last-child { border-color: var(--ui-accent); color: var(--ui-accent-text); background: var(--ui-accent); font-weight: 700; }
+.library-manager-row-actions button:last-child:hover:not(:disabled) { filter: brightness(1.12); }
 .library-manager-list article.active > button { border-color: #24231f; color: #fff; background: #24231f; }
 .library-manager-create { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 7px; margin-top: 10px; }
 .library-manager-create input { min-width: 0; height: 34px; padding: 0 10px; border: 1px solid #d8d4cc; border-radius: 7px; outline: 0; color: #35332e; background: #fff; font-size: 9px; }
 .library-manager-create button, .library-manager-backup, .library-manager-open-existing { height: 34px; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 0 12px; border-radius: 7px; color: #fff; background: #24231f; font-size: 9px; font-weight: 700; }
-.library-manager-open-existing { width: 100%; margin-top: 10px; }
+.library-manager-open-existing { width: 100%; margin-top: 10px; color: var(--ui-text); background: var(--ui-raised); border: 1px dashed var(--ui-border); }
 .library-manager-backup { width: 100%; margin-top: 8px; color: #4d4942; border: 1px solid #d5d1c9; background: #faf9f6; }
 .library-manager-empty { min-height: 62px; display: grid; place-items: center; color: #9e9a91; border: 1px dashed #d7d3ca; border-radius: 8px; background: #faf9f6; font-size: 8px; }
-.library-manager-dialog > footer { min-height: 45px; display: flex; align-items: center; padding: 0 18px; border-top: 1px solid #dedbd4; color: #969289; background: #fff; font-size: 8px; }
+.library-manager-dialog > footer { flex-shrink: 0; overflow-wrap: anywhere; min-height: 45px; display: flex; align-items: center; padding: 0 18px; border-top: 1px solid #dedbd4; color: #969289; background: #fff; font-size: 8px; }
 .library-create-dialog-backdrop { position: absolute; z-index: 4; inset: 0; display: grid; place-items: center; padding: 24px; border-radius: inherit; background: rgba(35,33,29,.28); backdrop-filter: blur(4px); }
 .library-create-dialog { width: min(430px, 100%); overflow: hidden; border: 1px solid #d3cfc6; border-radius: 12px; background: #f8f7f3; box-shadow: 0 22px 65px rgba(30,28,24,.24); }
 .library-create-dialog > header { min-height: 70px; display: flex; align-items: center; justify-content: space-between; padding: 12px 15px; border-bottom: 1px solid #dedbd4; background: #fff; }

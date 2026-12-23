@@ -14,6 +14,10 @@ const applicationIcon = path.join(applicationRoot, "assets", "branding", "morrow
 const hostAddress = "127.0.0.1";
 const requestedHostPort = Number.parseInt(process.env.MORROW_HOST_PORT || "4178", 10);
 const hostPort = Number.isInteger(requestedHostPort) && requestedHostPort >= 0 && requestedHostPort <= 65535 ? requestedHostPort : 4178;
+// Only isolated development smoke tests may run the real shell without presenting it.
+const hiddenStartupTest = !app.isPackaged && hostPort === 0 && process.env.MORROW_HEADLESS_STARTUP_TEST === "1"
+  && Boolean(process.env.MORROW_READY_FILE && process.env.MORROW_USER_DATA_ROOT && process.env.MORROW_DATA_ROOT);
+if (hiddenStartupTest && process.platform === "darwin") app.setActivationPolicy("accessory");
 
 const mimeTypes = new Map([
   [".css", "text/css; charset=utf-8"],
@@ -88,6 +92,13 @@ function serveStaticFile(request, response) {
     .pipe(response);
 }
 
+function reportReady(url, extra = {}) {
+  if (!process.env.MORROW_READY_FILE) return;
+  const file = path.resolve(process.env.MORROW_READY_FILE);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ url, pid: process.pid, ...extra }), "utf8");
+}
+
 async function startLocalServer() {
   const { createMorrowApiMiddleware, requireValidMorrowLicense, resolveMorrowMediaFile } = await import(hostModuleUrl);
   const creationHost = await import(creationHostModuleUrl);
@@ -114,15 +125,20 @@ async function startLocalServer() {
   });
   const actualPort = localServer.address().port;
   const applicationUrl = `http://${hostAddress}:${actualPort}/`;
-  if (process.env.MORROW_READY_FILE) {
-    fs.mkdirSync(path.dirname(path.resolve(process.env.MORROW_READY_FILE)), { recursive: true });
-    fs.writeFileSync(path.resolve(process.env.MORROW_READY_FILE), JSON.stringify({ url: applicationUrl, pid: process.pid }), "utf8");
-  }
+  if (!hiddenStartupTest) reportReady(applicationUrl);
   registerCreationDesktopBridge({
     baseUrl: applicationUrl,
     getMainWindow: () => mainWindow,
     creationHost,
     requireValidLicense: requireValidMorrowLicense,
+  });
+  const { sharePreparedIphone } = await import(new URL("./iphone-share.mjs", hostModuleUrl).href);
+  ipcMain.removeHandler("morrow:share-iphone");
+  ipcMain.handle("morrow:share-iphone", async (event, token) => {
+    if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents
+      || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("隔空投送请求来源无效");
+    await requireValidMorrowLicense();
+    return sharePreparedIphone(token);
   });
   registerMediaContextMenu({
     ipcMain, Menu, shell, dialog,
@@ -189,6 +205,10 @@ async function createMainWindow(applicationUrl) {
   mainWindow.webContents.on("did-finish-load", () => enforceMorrowPageZoom(mainWindow));
   mainWindow.once("ready-to-show", () => {
     enforceMorrowPageZoom(mainWindow);
+    if (hiddenStartupTest) {
+      reportReady(applicationUrl, { hidden: !mainWindow.isVisible() && !mainWindow.isFocused() });
+      return;
+    }
     mainWindow.show();
     mainWindow.focus();
   });
@@ -224,6 +244,7 @@ ipcMain.on("morrow:close-save-result", (event, result = {}) => {
   closeSavePending = false;
   if (!result.ok) {
     appQuitRequested = false;
+    if (hiddenStartupTest) return;
     mainWindow.show();
     mainWindow.focus();
     return;
@@ -238,7 +259,7 @@ if (!hasSingleInstanceLock) {
   app.quit();
 } else {
   app.on("second-instance", () => {
-    if (!mainWindow) return;
+    if (!mainWindow || hiddenStartupTest) return;
     if (mainWindow.isMinimized()) mainWindow.restore();
     mainWindow.show();
     mainWindow.focus();

@@ -44,6 +44,7 @@ async function runOnce(index) {
       MORROW_LICENSE_STATE_ROOT: path.join(sandbox, "license-state"),
       MORROW_LICENSE_ADMIN_ROOT: path.join(sandbox, "no-admin"),
       MORROW_HOST_PORT: "0",
+      MORROW_HEADLESS_STARTUP_TEST: "1",
       MORROW_READY_FILE: readyFile,
     },
   });
@@ -58,6 +59,7 @@ async function runOnce(index) {
       await new Promise((resolve) => setTimeout(resolve, 125));
     }
     assert.ok(ready?.url, `第 ${index} 次未在 10 秒内就绪：${output}`);
+    assert.equal(ready.hidden, true, `第 ${index} 次隔离启动的窗口必须保持隐藏且不抢焦点`);
     const home = await fetch(ready.url).then((response) => response.text());
     assert.match(home, /<div id="root"><\/div>/);
     assert.equal(child.exitCode, null, `第 ${index} 次启动后异常退出：${output}`);
@@ -74,4 +76,4 @@ async function runOnce(index) {
 }
 
 for (let index = 1; index <= 10; index += 1) await runOnce(index);
-console.log("启动韧性验证通过：隔离不可用 Library 下连续 10 次桌面冷启动均可用。");
+console.log("启动韧性验证通过：隔离不可用 Library 下连续 10 次桌面冷启动均可用，窗口均隐藏且未获取焦点。");
